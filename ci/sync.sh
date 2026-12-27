@@ -11,7 +11,7 @@ mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi
 repo manifest -o /tmp/manifest.xml > /dev/null 2>&1
 python3 - > /tmp/projects << 'END'
 import re, xml.etree.ElementTree as E
-no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|gradle-plugin|manifest-merger|bundletool|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|toolchain/|external/chromium-webview/prebuilt/x86')
+no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|gradle-plugin|manifest-merger|bundletool|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|toolchain/(?!pgo-profiles)|external/chromium-webview/prebuilt/x86|hardware/(qcom-caf|qcom|nxp|broadcom/(?!libbt))/|prebuilts/abi-dumps/|prebuilts/vndk/|prebuilts/clang/kernel/|prebuilts/kernel-build-tools|prebuilts/module_sdk/|tools/netsim|external/sl4a)')
 l = [(p.get('path') or p.get('name'), p.get('name'), p.get('groups') or '') for p in E.parse('/tmp/manifest.xml').getroot().iter('project')]
 l = [(a, b) for a, b, g in l if 'notdefault' not in re.split('[, ]+', g) and not no.match(a)]
 for a, b in sorted(l, key=lambda x: (x[0].startswith('prebuilts/'), x[0])): print(a, b)
@@ -41,6 +41,7 @@ for p in /tmp/part.*; do
 	while read -r path name; do rm -rf ".repo/projects/$path.git" ".repo/project-objects/$name.git" "$path/.git"; done < "$p"
 	case $(head -1 /tmp/paths) in
 	prebuilts/clang/host/linux-x86) prune prebuilts/clang/host/linux-x86 'clang-r[0-9]+[a-z]?';;
+	prebuilts/rust-toolchain/linux-x86) prune prebuilts/rust-toolchain/linux-x86 '1\.[0-9]+\.[0-9]+(\.[a-z0-9]+)?'; ls prebuilts/rust-toolchain/linux-x86 | head -20;;
 	prebuilts/rust) prune prebuilts/rust/linux-x86 '1\.[0-9]+\.[0-9]+(\.[a-z0-9]+)?'; rm -rf prebuilts/rust/{darwin-x86,linux-musl-x86,linux-musl-arm64,windows-x86};;
 	esac
 	sync -f /b; echo "$(date +%T) $(basename "$p") $(head -1 /tmp/paths): $(df --output=avail -BG /b | tail -1) free"
