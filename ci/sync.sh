@@ -9,7 +9,7 @@ repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth
 mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi.xml} .repo/local_manifests/
 # not needed for a device: emulators, other devices, their kernels
 repo list 2>&1 > /tmp/list || { tail -5 /tmp/list; exit 1; }
-sed 's/ : / /' | grep -vE '^(prebuilts/android-emulator|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|prebuilts/(gradle-plugin|manifest-merger|bundletool)|toolchain/|external/(kernel-headers-not|android-studio))' > /tmp/projects
+sed 's/ : / /' /tmp/list | grep -vE '^(prebuilts/android-emulator|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|prebuilts/(gradle-plugin|manifest-merger|bundletool)|toolchain/|external/(kernel-headers-not|android-studio))' > /tmp/projects
 echo "$(wc -l < /tmp/projects) projects"
 split -l 60 /tmp/projects /tmp/part.
 for p in /tmp/part.*; do
