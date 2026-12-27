@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- This device -->
+  <project path="device/samsung/gtaxllte" name="ElDavoo/android_device_samsung_gtaxllte"
+           remote="github" revision="lineage-24.0" />
+  <project path="device/samsung/gtaxlwifi" name="ElDavoo/android_device_samsung_gtaxlwifi"
+           remote="github" revision="t585" />
+  <project path="kernel/mainline/exynos7870-mainline" name="ElDavoo/linux-exynos7870"
+           remote="github" revision="gtaxllte/7.3" clone-depth="1" />
+  <!-- LTE and GPS -->
+  <project path="hardware/samsung/shannond" name="ElDavoo/hardware_samsung_shannond"
+           remote="github" revision="gtaxllte" />
+  <project path="external/libsamsung-ipc" name="ElDavoo/external_libsamsung-ipc"
+           remote="github" revision="gtaxllte" />
+  <project path="external/open-exynos-gnss" name="ElDavoo/open-exynos-gnss"
+           remote="github" revision="main" sync-s="true" />
+  <project path="external/gtaxl-loader" name="alessandro-fontana/android_external_gtaxl-loader"
+           remote="github" revision="lineage-24.0" />
+
+  <!-- Mainline device dependencies (also in the device tree's lineage.dependencies) -->
+  <project path="device/mainline/common" name="LineageOS/android_device_mainline_common"
+           remote="github" revision="lineage-24.0" />
+  <project path="hardware/mainline/common" name="LineageOS/android_hardware_mainline_common"
+           remote="github" revision="lineage-24.0" />
+  <project path="kernel/mainline/configs" name="LineageOS/android_kernel_mainline_configs"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/minigbm-upstream" name="LineageOS/android_external_minigbm-upstream"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/drm_hwcomposer-upstream" name="LineageOS/android_external_drm_hwcomposer-upstream"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/mesa" name="LineageOS/android_external_mesa"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/linux-firmware-mainline" name="LineageOS/android_external_linux-firmware-mainline"
+           remote="github" revision="lineage-24.0" />
+  <!-- The thermal HAL option of device/mainline/common -->
+  <project path="hardware/linaro/libpm" name="LineageOS/android_hardware_linaro_libpm"
+           remote="github" revision="lineage-24.0" />
+  <project path="vendor/mainline" name="LineageOS/android_vendor_mainline"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/alsa-lib" name="LineageOS/android_external_alsa-lib"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/alsa-ucm-conf" name="LineageOS/android_external_alsa-ucm-conf"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/tinyhal" name="LineageOS/android_external_tinyhal"
+           remote="github" revision="lineage-24.0" />
+  <project path="external/libdisplay-info-upstream" name="LineageOS/android_external_libdisplay-info-upstream"
+           remote="github" revision="lineage-24.0" />
+  <project path="prebuilts/mesa-build-dep" name="LineageOS/android_prebuilts_mesa-build-dep"
+           remote="github" revision="lineage-24.0" />
+  <!-- TI's libcamera for Android, with the software ISP the AOSP one lacks,
+       as device/mainline/common/optional/camera-provider-hal_libcamera
+       expects, and this device's commits on top. -->
+  <remove-project name="platform/external/libcamera" />
+  <project path="external/libcamera" name="alessandro-fontana/android_external_libcamera"
+           remote="github" revision="lineage-24.0" />
+</manifest>

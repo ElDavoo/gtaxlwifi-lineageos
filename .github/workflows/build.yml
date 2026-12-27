@@ -14,6 +14,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 358
+    env:
+      MANIFEST: local_manifests/gtaxllte.xml
+      LUNCH: lineage_gtaxllte-cp2a-userdebug
     steps:
       - uses: actions/checkout@v4
       - name: Room, swap, packages
@@ -27,14 +30,31 @@ jobs:
           restore-keys: ccache-
       - name: Sources
         run: ci/sync.sh /b/lineage
+      # first what is new in the LTE model: a mistake there shows after minutes and not after hours
+      - name: The parts of this device
+        id: parts
+        run: ci/build.sh /b/lineage 120 selinux_policy android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay
       - name: Build
         id: build
         run: |
           left=$((330 - ($(date +%s) - $(stat -c %Y /swap)) / 60))
           ci/build.sh /b/lineage $left target-files-package otatools
       - name: Keep the compiler cache
-        if: always() && steps.build.outcome != 'skipped'
+        if: always() && steps.parts.outcome != 'skipped'
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
           key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+      # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
+      - name: Result
+        run: |
+          mkdir -p /b/result; cd /b/lineage/out
+          mv $(find target/product/gtaxllte/obj/PACKAGING/target_files_intermediates -maxdepth 1 -name '*target_files*.zip' | head -1) /b/result/target_files.zip
+          mv $(find . -maxdepth 6 -name 'otatools.zip' | head -1) /b/result/ || true
+          ls -la /b/result
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gtaxllte-target-files
+          path: /b/result
+          compression-level: 0
+          retention-days: 5
