@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  statuses: write
 concurrency:
   group: build
   cancel-in-progress: false
@@ -33,18 +34,41 @@ jobs:
       # first what is new in the LTE model: a mistake there shows after minutes and not after hours
       - name: The parts of this device
         id: parts
-        run: ci/build.sh /b/lineage 120 selinux_policy android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay
-      - name: Build
-        id: build
-        run: |
-          left=$((330 - ($(date +%s) - $(stat -c %Y /swap)) / 60))
-          ci/build.sh /b/lineage $left target-files-package otatools
-      - name: Keep the compiler cache
+        env:
+          STATUS_TOKEN: ${{ github.token }}
+        run: ci/build.sh /b/lineage 110 selinux_policy android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay
+      - name: Keep the compiler cache (1)
         if: always() && steps.parts.outcome != 'skipped'
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-1
+      - name: Build, first half
+        id: half
+        env:
+          STATUS_TOKEN: ${{ github.token }}
+        run: |
+          left=$((325 - ($(date +%s) - $(stat -c %Y /swap)) / 60))
+          ci/build.sh /b/lineage $((left / 2)) target-files-package otatools || [ $? = 124 ]
+      - name: Keep the compiler cache (2)
+        if: always() && steps.half.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: /b/ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-2
+      - name: Build
+        id: build
+        env:
+          STATUS_TOKEN: ${{ github.token }}
+        run: |
+          left=$((325 - ($(date +%s) - $(stat -c %Y /swap)) / 60))
+          ci/build.sh /b/lineage $left target-files-package otatools
+      - name: Keep the compiler cache (3)
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: /b/ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-3
       # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
       - name: Result
         run: |
