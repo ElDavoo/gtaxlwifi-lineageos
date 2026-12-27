@@ -11,7 +11,7 @@ mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi
 repo manifest -o /tmp/manifest.xml > /dev/null 2>&1
 python3 - > /tmp/projects << 'END'
 import re, xml.etree.ElementTree as E
-no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|gradle-plugin|manifest-merger|bundletool|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|toolchain/(?!pgo-profiles)|external/chromium-webview/prebuilt/x86|hardware/(qcom-caf|qcom|nxp|broadcom/(?!libbt))/|prebuilts/abi-dumps/|prebuilts/vndk/|prebuilts/clang/kernel/|prebuilts/kernel-build-tools|prebuilts/module_sdk/|tools/netsim|external/sl4a)')
+no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|gradle-plugin|manifest-merger|bundletool|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|toolchain/(?!pgo-profiles)|external/chromium-webview/prebuilt/x86|hardware/(qcom-caf|qcom|nxp|broadcom/(?!libbt))/|prebuilts/abi-dumps/|prebuilts/vndk/|prebuilts/clang/kernel/|prebuilts/kernel-build-tools|prebuilts/module_sdk/|tools/netsim|external/sl4a')
 l = [(p.get('path') or p.get('name'), p.get('name'), p.get('groups') or '') for p in E.parse('/tmp/manifest.xml').getroot().iter('project')]
 l = [(a, b) for a, b, g in l if 'notdefault' not in re.split('[, ]+', g) and not no.match(a)]
 for a, b in sorted(l, key=lambda x: (x[0].startswith('prebuilts/'), x[0])): print(a, b)
