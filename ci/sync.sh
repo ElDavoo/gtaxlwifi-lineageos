@@ -5,10 +5,11 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd); TOP=$1; mkdir -p "$TOP" ~/bin; cd "$TOP"
 curl -sf https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo; chmod +x ~/bin/repo; export PATH=~/bin:$PATH
 git config --global user.name ci; git config --global user.email ci@example.org; git config --global color.ui false; git lfs install > /dev/null
-repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth=1 --git-lfs -g default,-darwin,-mips > /dev/null 2>&1
+repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth=1 --git-lfs -g default,-darwin 2>&1 | tail -15
 mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi.xml} .repo/local_manifests/
 # not needed for a device: emulators, other devices, their kernels
-repo list | sed 's/ : / /' | grep -vE '^(prebuilts/android-emulator|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|prebuilts/(gradle-plugin|manifest-merger|bundletool)|toolchain/|external/(kernel-headers-not|android-studio))' > /tmp/projects
+repo list 2>&1 > /tmp/list || { tail -5 /tmp/list; exit 1; }
+sed 's/ : / /' | grep -vE '^(prebuilts/android-emulator|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|prebuilts/(gradle-plugin|manifest-merger|bundletool)|toolchain/|external/(kernel-headers-not|android-studio))' > /tmp/projects
 echo "$(wc -l < /tmp/projects) projects"
 split -l 60 /tmp/projects /tmp/part.
 for p in /tmp/part.*; do
