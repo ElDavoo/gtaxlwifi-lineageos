@@ -1,0 +1,40 @@
+# LineageOS for this tablet on GitHub's runners. One run has 6 hours: what it compiled stays in the cache, and the next one goes on from there
+name: build
+on:
+  push:
+    branches: [ci]
+    paths: ['ci/**', '.github/workflows/build.yml', 'patches/**', 'local_manifests/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - name: Room, swap, packages
+        run: ci/prepare.sh
+      - name: Compiler cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /b/ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-
+      - name: Sources
+        run: ci/sync.sh /b/lineage
+      - name: Build
+        id: build
+        run: |
+          left=$((330 - ($(date +%s) - $(stat -c %Y /swap)) / 60))
+          ci/build.sh /b/lineage $left target-files-package otatools
+      - name: Keep the compiler cache
+        if: always() && steps.build.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: /b/ccache
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
