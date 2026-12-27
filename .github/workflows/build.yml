@@ -13,11 +13,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    name: ${{ matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
+    # userdebug: test keys, adb root. user: gets its own keys later, on a computer that is not here.
+    # One after the other: the second one finds most of the C++ files of the first one in the cache, and there is only room for one cache
+    strategy:
+      max-parallel: 1
+      matrix:
+        variant: [userdebug, user]
     env:
       MANIFEST: local_manifests/gtaxllte.xml
-      LUNCH: lineage_gtaxllte-cp2a-userdebug
+      LUNCH: lineage_gtaxllte-cp2a-${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
       - name: Room, swap, packages
@@ -27,7 +34,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
           restore-keys: ccache-
       - name: Sources
         run: ci/sync.sh /b/lineage
@@ -42,7 +49,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-1
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-1
       - name: Build, first half
         id: half
         env:
@@ -55,7 +62,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-2
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-2
       - name: Build
         id: build
         env:
@@ -68,7 +75,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-3
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-3
       # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
       - name: Result
         run: |
@@ -78,7 +85,7 @@ jobs:
           ls -la /b/result
       - uses: actions/upload-artifact@v4
         with:
-          name: gtaxllte-target-files
+          name: gtaxllte-${{ matrix.variant }}-target-files
           path: /b/result
           compression-level: 0
           retention-days: 5
