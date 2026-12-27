@@ -7,11 +7,30 @@ curl -sf https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo; ch
 git config --global user.name ci; git config --global user.email ci@example.org; git config --global color.ui false; git lfs install > /dev/null
 repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth=1 --git-lfs 2>&1 | tail -15
 mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi.xml} .repo/local_manifests/
-# not needed for a device: emulators, other devices, their kernels
-repo list --all 2>&1 > /tmp/list || { tail -5 /tmp/list; exit 1; }
-sed 's/ : / /' /tmp/list | grep -vE '^(prebuilts/android-emulator|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|prebuilts/(gradle-plugin|manifest-merger|bundletool)|toolchain/|external/(kernel-headers-not|android-studio))' > /tmp/projects
+# not needed for a device: tools for other hosts, emulators, other devices, their kernels. Prebuilt tools come last and one by one: they are the large ones
+repo manifest -o /tmp/manifest.xml > /dev/null 2>&1
+python3 - > /tmp/projects << 'END'
+import re, xml.etree.ElementTree as E
+no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|gradle-plugin|manifest-merger|bundletool|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|trusty|uml)|toolchain/|external/chromium-webview/prebuilt/x86')
+l = [(p.get('path') or p.get('name'), p.get('name'), p.get('groups') or '') for p in E.parse('/tmp/manifest.xml').getroot().iter('project')]
+l = [(a, b) for a, b, g in l if 'notdefault' not in re.split('[, ]+', g) and not no.match(a)]
+for a, b in sorted(l, key=lambda x: (x[0].startswith('prebuilts/'), x[0])): print(a, b)
+END
 echo "$(wc -l < /tmp/projects) projects"
-split -l 60 /tmp/projects /tmp/part.
+rm -f /tmp/part.*; grep -v '^prebuilts/' /tmp/projects | split -l 60 - /tmp/part.a; grep '^prebuilts/' /tmp/projects | split -a 3 -l 1 - /tmp/part.p
+
+# several versions of the compilers are in one project, one of each is used
+prune() {
+	local top=$1 used; [ -d "$top" ] || return 0
+	used=$(grep -rhoE "$2" build/soong/cc/config build/soong/rust/config build/make/core vendor/lineage/{config,build} device/samsung 2> /dev/null | sort -u || true)
+	used="$used $(find "$top" -maxdepth 3 -type l -printf '%l\n' | grep -oE "$2" | sort -u || true)"
+	[ "$(echo "$used" | wc -w)" -gt 0 ] || { echo "no version found for $top, all stay"; return 0; }
+	for d in "$top"/*/; do
+		d=$(basename "$d"); echo "$d" | grep -qxE "$2" || continue
+		echo "$used" | tr ' ' '\n' | grep -qxF "$d" && echo "$top: keeps $d" || rm -rf "${top:?}/$d"
+	done
+}
+
 for p in /tmp/part.*; do
 	cut -d' ' -f1 "$p" > /tmp/paths
 	for try in 1 2 3 4; do
@@ -20,7 +39,11 @@ for p in /tmp/part.*; do
 		tail -5 /tmp/sync.log; [ $try = 4 ] && exit 1; sleep $((try * 20))
 	done
 	while read -r path name; do rm -rf ".repo/projects/$path.git" ".repo/project-objects/$name.git" "$path/.git"; done < "$p"
-	echo "$(date +%T) $p: $(df --output=avail -BG /b | tail -1) free"
+	case $(head -1 /tmp/paths) in
+	prebuilts/clang/host/linux-x86) prune prebuilts/clang/host/linux-x86 'clang-r[0-9]+[a-z]?';;
+	prebuilts/rust) prune prebuilts/rust/linux-x86 '1\.[0-9]+\.[0-9]+(\.[a-z0-9]+)?'; rm -rf prebuilts/rust/{darwin-x86,linux-musl-x86,linux-musl-arm64,windows-x86};;
+	esac
+	sync -f /b; echo "$(date +%T) $(basename "$p") $(head -1 /tmp/paths): $(df --output=avail -BG /b | tail -1) free"
 done
 while read -r dir series; do
 	for f in "$HERE"/patches/"$series"/*.patch; do patch -d "$dir" -p1 -s --no-backup-if-mismatch < "$f" || { echo "FAILED: $f"; exit 1; }; done
