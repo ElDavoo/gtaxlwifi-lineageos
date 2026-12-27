@@ -1,0 +1,319 @@
+From d48cebba9ab2c9816aa1aeb4bbf6aa6f4987356e Mon Sep 17 00:00:00 2001
+From: "Davide Palma (ElDavo)" <github@davidepalma.it>
+Date: Sun, 27 Dec 2026 23:37:21 +0100
+Subject: [PATCH] tinyhal: Support phone calls between modem and codec
+
+On some devices the sound of a phone call goes from the modem to the codec
+without passing Android. If the configuration has a stream "call" (type
+"hw", direction "in"), the mode "in call"
+
+- switches the use case "state" of that stream to "on",
+- enables the microphone that belongs to the current output,
+- keeps the PCMs open when no stream uses them, because the codec only runs
+  with them,
+- and tells the radio service path, volume and mute in the properties
+  vendor.audio.call_path, call_volume and call_mute.
+
+Nothing changes without such a stream.
+
+Assisted-by: LLM
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Wa3ghTCJVumvBx4YKXg4cW
+---
+ audio/audio_hw.c | 187 +++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 187 insertions(+)
+
+diff --git a/audio/audio_hw.c b/audio/audio_hw.c
+index 08e1559..192a860 100644
+--- a/audio/audio_hw.c
++++ b/audio/audio_hw.c
+@@ -24,6 +24,7 @@
+ 
+ #include <errno.h>
+ #include <inttypes.h>
++#include <limits.h>
+ #include <pthread.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -95,8 +96,27 @@ typedef struct {
+ } async_common_t;
+ #endif /* TINYHAL_COMPRESS_PLAYBACK */
+ 
++/*
++ * A phone call whose sound goes from the modem to the codec without Android.
++ * Used if the configuration has a stream "call" of type "hw" and direction
++ * "in": its devices are the microphones for the call, and its use case
++ * "state" with the cases "on" and "off" switches the modem's path.
++ *
++ * The codec only runs while its PCMs are open. During a call they are kept
++ * open here whenever no stream of AudioFlinger has them open.
++ */
++struct phone_call {
++    pthread_mutex_t lock;           /* taken last */
++    const struct hw_stream *hw;     /* NULL: no calls */
++    bool active;
++    uint32_t out_devices;           /* where AudioFlinger plays */
++    int users[2];                   /* open PCMs of streams: playback, capture */
++    struct pcm *keep[2];
++};
++
+ struct audio_device {
+     struct audio_hw_device hw_device;
++    struct phone_call call;
+ 
+     pthread_mutex_t lock;
+     bool mic_mute;
+@@ -297,6 +317,148 @@ static int common_get_routing_param(uint32_t *vout, const char *kvpairs)
+     return ret;
+ }
+ 
++/*********************************************************************
++ * Phone calls
++ *********************************************************************/
++
++/* What the radio service follows, to tell the modem */
++#define CALL_PATH_PROPERTY      "vendor.audio.call_path"
++#define CALL_VOLUME_PROPERTY    "vendor.audio.call_volume"
++#define CALL_MUTE_PROPERTY      "vendor.audio.call_mute"
++#define CALL_VOLUME_STEPS       5
++
++/* Must be called with the call mutex locked */
++static void call_keep_pcm_l(struct phone_call *call, int dir)
++{
++    static const char silence[256 * 2 * sizeof(int16_t)];
++    const bool wanted = call->active && call->users[dir] == 0;
++    struct pcm_config config = {
++        .channels = 2,
++        .rate = 48000,
++        .period_size = 256,
++        .period_count = 4,
++        .format = PCM_FORMAT_S16_LE,
++        /*
++         * Never stop: the buffer with silence is played round and round,
++         * and nobody reads what is recorded
++         */
++        .stop_threshold = INT_MAX,
++    };
++    struct pcm *pcm;
++    int ret = 0;
++
++    if (!wanted) {
++        if (call->keep[dir] != NULL) {
++            pcm_close(call->keep[dir]);
++            call->keep[dir] = NULL;
++        }
++        return;
++    }
++    if (call->keep[dir] != NULL) {
++        return;
++    }
++
++    pcm = pcm_open(call->hw->card_number, call->hw->device_number,
++                   dir ? PCM_IN : PCM_OUT, &config);
++    if (!pcm || !pcm_is_ready(pcm)) {
++        ALOGE("call: pcm_open failed: %s", pcm ? pcm_get_error(pcm) : "no memory");
++        if (pcm) {
++            pcm_close(pcm);
++        }
++        return;
++    }
++    if (dir) {
++        ret = pcm_start(pcm);
++    } else {
++        for (unsigned int i = 0; i < config.period_count && ret >= 0; i++) {
++            ret = pcm_write(pcm, silence, sizeof(silence));
++        }
++    }
++    if (ret < 0) {
++        ALOGE("call: the PCM does not start: %s", pcm_get_error(pcm));
++    }
++    call->keep[dir] = pcm;
++}
++
++/* Before a stream opens its PCM, and after it closed it */
++static void call_stream_pcm(struct audio_device *adev, int dir, bool opens)
++{
++    struct phone_call *call = &adev->call;
++
++    if (call->hw == NULL) {
++        return;
++    }
++    pthread_mutex_lock(&call->lock);
++    call->users[dir] += opens ? 1 : -1;
++    call_keep_pcm_l(call, dir);
++    pthread_mutex_unlock(&call->lock);
++}
++
++/* Must be called with the call mutex locked */
++static void call_route_l(struct phone_call *call)
++{
++    const char *path = "speaker";
++    uint32_t mic = AUDIO_DEVICE_IN_BUILTIN_MIC;
++
++    if (!call->active) {
++        apply_route(call->hw, 0);
++        return;
++    }
++    if (call->out_devices & AUDIO_DEVICE_OUT_WIRED_HEADSET) {
++        path = "headset";
++        mic = AUDIO_DEVICE_IN_WIRED_HEADSET;
++    } else if (call->out_devices & AUDIO_DEVICE_OUT_WIRED_HEADPHONE) {
++        path = "headphone";
++    } else if (call->out_devices & AUDIO_DEVICE_OUT_EARPIECE) {
++        path = "handset";
++    }
++    apply_route(call->hw, mic);
++    property_set(CALL_PATH_PROPERTY, path);
++}
++
++static void call_set_output(struct audio_device *adev, uint32_t devices)
++{
++    struct phone_call *call = &adev->call;
++
++    if (call->hw == NULL) {
++        return;
++    }
++    pthread_mutex_lock(&call->lock);
++    if (devices != 0) {
++        call->out_devices = devices;
++        if (call->active) {
++            call_route_l(call);
++        }
++    }
++    pthread_mutex_unlock(&call->lock);
++}
++
++static void call_set_active(struct audio_device *adev, bool active)
++{
++    struct phone_call *call = &adev->call;
++
++    if (call->hw == NULL) {
++        return;
++    }
++    pthread_mutex_lock(&call->lock);
++    if (active != call->active) {
++        ALOGI("phone call %s", active ? "starts" : "ends");
++        call->active = active;
++        if (active) {
++            call_route_l(call);
++            call_keep_pcm_l(call, 0);
++            call_keep_pcm_l(call, 1);
++            apply_use_case(call->hw, "state", "on");
++        } else {
++            apply_use_case(call->hw, "state", "off");
++            call_keep_pcm_l(call, 0);
++            call_keep_pcm_l(call, 1);
++            call_route_l(call);
++        }
++    }
++    pthread_mutex_unlock(&call->lock);
++}
++
+ /*********************************************************************
+  * Output stream common functions
+  *********************************************************************/
+@@ -375,6 +537,7 @@ static int out_set_parameters(struct audio_stream *stream, const char *kvpairs)
+ 
+     if (ret >= 0) {
+         apply_route(out->hw, v);
++        call_set_output(adev, v);
+     }
+ 
+     stream_invoke_usecases(out->hw, kvpairs);
+@@ -683,6 +846,7 @@ static void do_out_pcm_standby(struct stream_out_pcm *out)
+         pcm_close(out->pcm);
+         out->pcm = NULL;
+         out->common.standby = true;
++        call_stream_pcm(out->common.dev, 0, false);
+     }
+ 
+     ALOGV("-do_out_standby(%p)", out);
+@@ -737,6 +901,7 @@ static int start_output_pcm(struct stream_out_pcm *out)
+ 
+     ALOGV("+start_output_stream(%p)", out);
+ 
++    call_stream_pcm(out->common.dev, 0, true);
+     out->pcm = pcm_open(out->common.hw->card_number,
+                         out->common.hw->device_number,
+                         PCM_OUT | PCM_MONOTONIC,
+@@ -745,6 +910,7 @@ static int start_output_pcm(struct stream_out_pcm *out)
+     if (out->pcm && !pcm_is_ready(out->pcm)) {
+         ALOGE("pcm_open(out) failed: %s", pcm_get_error(out->pcm));
+         pcm_close(out->pcm);
++        call_stream_pcm(out->common.dev, 0, false);
+         return -ENOMEM;
+     }
+ 
+@@ -1765,6 +1931,7 @@ static void do_in_pcm_standby(struct stream_in_pcm *in)
+     if (!in->common.standby) {
+         pcm_close(in->pcm);
+         in->pcm = NULL;
++        call_stream_pcm(in->common.dev, 1, false);
+     }
+ 
+     in_resampler_free(in);
+@@ -1815,6 +1982,7 @@ static int do_open_pcm_input(struct stream_in_pcm *in)
+     config.format = pcm_format_from_android_format(in->common.format),
+     config.start_threshold = 0;
+ 
++    call_stream_pcm(in->common.dev, 1, true);
+     in->pcm = pcm_open(in->common.hw->card_number,
+                        in->common.hw->device_number,
+                        PCM_IN | PCM_MONOTONIC,
+@@ -1848,6 +2016,7 @@ static int do_open_pcm_input(struct stream_in_pcm *in)
+ fail:
+     pcm_close(in->pcm);
+     in->pcm = NULL;
++    call_stream_pcm(in->common.dev, 1, false);
+ exit:
+     ALOGV("-do_open_pcm_input error:%d", ret);
+     return ret;
+@@ -2371,6 +2540,16 @@ static int adev_init_check(const struct audio_hw_device *dev)
+ 
+ static int adev_set_voice_volume(struct audio_hw_device *dev, float volume)
+ {
++    struct audio_device *adev = (struct audio_device *)dev;
++    char value[12];
++
++    if (adev->call.hw != NULL) {
++        /* The modem sets the level */
++        snprintf(value, sizeof(value), "%d",
++                 (int)(fminf(fmaxf(volume, 0.0f), 1.0f) * CALL_VOLUME_STEPS + 0.1f));
++        property_set(CALL_VOLUME_PROPERTY, value);
++    }
++
+     return 0;
+ }
+ 
+@@ -2381,6 +2560,8 @@ static int adev_set_master_volume(struct audio_hw_device *dev, float volume)
+ 
+ static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
+ {
++    call_set_active((struct audio_device *)dev, mode == AUDIO_MODE_IN_CALL);
++
+     return 0;
+ }
+ 
+@@ -2389,6 +2570,9 @@ static int adev_set_mic_mute(struct audio_hw_device *dev, bool state)
+     struct audio_device *adev = (struct audio_device *)dev;
+ 
+     adev->mic_mute = state;
++    if (adev->call.hw != NULL) {
++        property_set(CALL_MUTE_PROPERTY, state ? "true" : "false");
++    }
+ 
+     return 0;
+ }
+@@ -2481,6 +2665,9 @@ static int adev_open(const hw_module_t *module, const char *name,
+ 
+     adev->global_stream = get_named_stream(adev->cm, "global");
+ 
++    pthread_mutex_init(&adev->call.lock, NULL);
++    adev->call.hw = get_named_stream(adev->cm, "call");
++
+     *device = &adev->hw_device.common;
+ 
+ #ifdef ENABLE_STHAL_STREAMS
+-- 
+2.56.1
+
