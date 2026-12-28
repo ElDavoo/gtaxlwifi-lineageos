@@ -46,6 +46,7 @@ jobs:
           STATUS_TOKEN: ${{ github.token }}
         run: ci/build.sh /b/lineage 160 -k0 selinux_policy audio.primary.tinyhal android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay bootimage
       - name: Is anything missing for the whole?
+        if: always() && steps.parts.outcome != 'skipped'
         run: ci/missing.sh /b/lineage target-files-package otatools || true
       - name: Keep the compiler cache (1)
         if: always() && steps.parts.outcome != 'skipped'
