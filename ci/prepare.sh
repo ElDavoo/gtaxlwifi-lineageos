@@ -17,6 +17,15 @@ FREE=$(($(df --output=avail -BG / | tail -1 | tr -dc 0-9) - 4))
 sudo truncate -s ${FREE}G /b.img; sudo mkfs.btrfs -q -m single -d single /b.img
 sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,nodatasum,discard=async /b.img /b
 sudo chown "$USER" /b
+# Some runners have a second disk at /mnt: its room joins /b
+if mountpoint -q /mnt; then
+	sudo rm -f /mnt/swapfile
+	MORE=$(($(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9) - 2))
+	if [ "$MORE" -gt 10 ]; then
+		sudo truncate -s ${MORE}G /mnt/b2.img; sudo btrfs device add -q "$(sudo losetup -f --show /mnt/b2.img)" /b
+		echo "$MORE GB of /mnt for /b"
+	fi
+fi
 # the sandbox of the build needs user namespaces
 sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 vm.swappiness=100 vm.page-cluster=0 vm.watermark_scale_factor=100 vm.max_map_count=1048576 fs.inotify.max_user_watches=1048576
 # the runner's own programs must not be swapped out by the build, or GitHub gives the machine up in the middle of the analysis
@@ -24,5 +33,5 @@ U=$(cut -d: -f3 /proc/self/cgroup | tail -1); echo "the runner is in $U"
 for x in system.slice:1536M "${U##*/}":1G; do sudo systemctl set-property --runtime "${x%:*}" MemoryLow="${x#*:}" || true; done
 # what else takes room: for the next time
 sudo du -xsh /usr/local/* /usr/lib/* /usr/share/* /opt/* /home/* /var/lib/* 2> /dev/null | sort -h | tail -12 || true
-free -g; df -h / /b
+free -g; df -h / /b /mnt
 sudo touch /b.stamp        # for the time that is left

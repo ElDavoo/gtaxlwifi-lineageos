@@ -61,4 +61,7 @@ external/tinyhal                   external_tinyhal
 packages/apps/Aperture             packages_apps_Aperture
 external/mesa                      external_mesa
 END
+# Rust has no switch for this (C and C++: CLANG_DEFAULT_DEBUG_LEVEL in build.sh)
+grep -q '"-C debuginfo=2",' build/soong/rust/config/global.go || { echo "FAILED: the debug information of Rust is set elsewhere now"; exit 1; }
+sed -i 's/"-C debuginfo=2",/"-C debuginfo=0",/' build/soong/rust/config/global.go
 du -sh --apparent-size . 2>/dev/null; df -h /b
