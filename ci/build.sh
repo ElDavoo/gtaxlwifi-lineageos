@@ -22,7 +22,15 @@ tell() { # TEXT [NAME] - a commit status: it can be read while the build runs, a
 }
 # The analysis step takes up to 47 GB. The disk is not full yet at that time: more swap until the compiling begins. Without it everything stands still as soon as the first one is full
 more_swap() { [ ! -e /swap2 ] && [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -gt 26 ] && sudo -n fallocate -l 20G /swap2 && sudo -n chmod 600 /swap2 && sudo -n mkswap -q /swap2 && sudo -n swapon -p 1 /swap2 && echo "20 GB more swap"; }
-less_swap() { [ -e /swap2 ] && ! pgrep -x soong_build > /dev/null && [ "$(tail -c 40 /tmp/progress 2> /dev/null | tr '\r' '\n' | tail -1 | cut -d/ -f2)" -gt 1000 ] 2> /dev/null && sudo -n swapoff /swap2 && sudo -n rm -f /swap2 && echo "-- $(date +%T) the additional swap is gone"; }
+# Its room is needed at once when the analysis is over: with it on / there are only 2 GB left for /b.img, and when those are used up
+# the compilers write broken files. The analysis is over when soong_build has run for minutes and is gone
+SOONG=0
+less_swap() {
+	[ -e /swap2 ] || return 0
+	! pgrep -x soong_build > /dev/null || { SOONG=$((SOONG + 1)); return 0; }
+	[ "$SOONG" -ge 30 ] || [ "$(tail -c 40 /tmp/progress 2> /dev/null | tr '\r' '\n' | tail -1 | cut -d/ -f2)" -gt 1000 ] 2> /dev/null || return 0
+	sudo -n swapoff /swap2 && sudo -n rm -f /swap2 && echo "-- $(date +%T) the additional swap is gone"
+}
 # When the real build has begun (more than 20000 steps), nobody needs /swap1 any more, but /b gets full: it gets the room
 more_room() {
 	[ -e /swap1 ] && [ ! -e /swap2 ] && ! pgrep -x soong_build > /dev/null && [ "$(tail -c 40 /tmp/progress 2> /dev/null | tr '\r' '\n' | tail -1 | cut -d/ -f2)" -gt 20000 ] 2> /dev/null || return 0
@@ -33,12 +41,12 @@ more_room() {
 }
 rm -f /tmp/progress /tmp/output; more_swap
 CG=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup | tail -1)
-( n=0; while sleep 30; do n=$((n + 1)); less_swap; more_room; P=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s %.1fG", $2, $1/1048576}')
-	[ $((n % 6)) = 0 ] || { [ $n -gt 60 ] || echo "-- $(date +%T) $(free -m | awk '/Mem/{print "mem "$3} /Swap/{print "swap "$3}' | tr '\n' ' ')largest: $P"; continue; }
+( n=0; while sleep 10; do n=$((n + 1)); less_swap; more_room; P=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s %.1fG", $2, $1/1048576}')
+	[ $((n % 18)) = 0 ] || { [ $((n % 3)) != 0 ] || [ $n -gt 180 ] || echo "-- $(date +%T) $(free -m | awk '/Mem/{print "mem "$3} /Swap/{print "swap "$3}' | tr '\n' ' ')largest: $P"; continue; }
 	L="$(date +%T) load $(cut -d' ' -f1 /proc/loadavg), $(free -g | awk '/Mem/{print "mem "$3"/"$2} /Swap/{print "swap "$3}' | tr '\n' ' ')$(awk '/^Zswap:/{a=$2}/^Zswapped:/{b=$2}END{printf "zswap %.1f for %.1fG ", a/1048576, b/1048576}' /proc/meminfo)free $(df --output=avail -BG /b | tail -1 | tr -d ' ') $(df --output=avail -BG / | tail -1 | tr -d ' ') $(tail -c 300 /tmp/progress 2>/dev/null | grep -aoE '[0-9]+% [0-9]+/[0-9]+' | tail -1) $P"
 	echo "== $L"; tell "$L"
 	# the log can only be read when the job is over: the mistakes so far go into a status of their own
-	F=$(grep -ac '^FAILED:' /tmp/output 2> /dev/null); [ "${F:-0}" = "${SAID:-0}" ] || { SAID=$F; tell "$F failed, last: $(grep -aE '^FAILED:|missing dependencies|^error:| error: ' /tmp/output | tail -2 | tr '\n' ' ' | sed 's/FAILED: //g')" errors; }
+	F=$(grep -ac '^FAILED:' /tmp/output 2> /dev/null); [ "${F:-0}" = "${SAID:-0}" ] || { SAID=$F; tell "$F failed: $(grep -a '^FAILED:' /tmp/output | head -3 | sed 's/^FAILED: //; s|.*/||' | tr '\n' ' '); $(grep -aE 'No space left|missing dependencies|^error|: error' /tmp/output | head -1)" errors; }
 done ) & W=$!
 timeout -s INT "${T}m" bash -c 'source build/envsetup.sh > /dev/null; lunch '"${LUNCH:-lineage_gtaxlwifi-cp2a-userdebug}"' && m -j'"${JOBS:-4}"' "$@"' _ "$@" 2>&1 | tee /tmp/output >(grep --line-buffered -aoE '^\[ *[0-9]+% [0-9]+/[0-9]+' > /tmp/progress) | grep --line-buffered -vE '^\[ *[0-9]+% [0-9]*[1-9]/' ; R=${PIPESTATUS[0]}
 kill $W; [ ! -e /swap2 ] || { sudo -n swapoff /swap2 && sudo -n rm -f /swap2; }; echo "exit $R; $(tr '\n' ' ' < "$CG/memory.events" 2>/dev/null)"; sudo -n dmesg 2>/dev/null | grep -iE "out of memory|oom|killed process" | tail -8; ccache -s; df -h /b; [ -f out/error.log ] && tail -60 out/error.log
