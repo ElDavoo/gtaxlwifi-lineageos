@@ -43,7 +43,7 @@ jobs:
         id: parts
         env:
           STATUS_TOKEN: ${{ github.token }}
-        run: ci/build.sh /b/lineage 110 selinux_policy audio.primary.tinyhal android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay
+        run: ci/build.sh /b/lineage 160 selinux_policy audio.primary.tinyhal android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay
       - name: Keep the compiler cache (1)
         if: always() && steps.parts.outcome != 'skipped'
         uses: actions/cache/save@v4

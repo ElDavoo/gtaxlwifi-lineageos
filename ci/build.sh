@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # usage: build.sh TOP MINUTES TARGETS...   - builds until it is done (exit 0) or the time is over (exit 124); what was compiled stays in ccache for the next run
 set -uo pipefail
+# (No MemoryHigh: above it the kernel does not only swap, but makes the program wait as a punishment.)
 # In a group of its own: a build that takes all the memory or processor time cuts the runner off from GitHub, and then even the log is lost
 if [ -z "${IN_SCOPE:-}" ]; then
 	(umask 077; printf %s "${STATUS_TOKEN:-}" > /tmp/token); unset STATUS_TOKEN
-	exec sudo systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryHigh="${MEM:-13G}" -p MemoryMax=14500M -p MemorySwapMax=infinity -p OOMPolicy=continue -p ManagedOOMMemoryPressure=auto -p ManagedOOMSwap=auto -p CPUWeight=20 -p IOWeight=20 \
+	exec sudo systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax="${MEM:-14G}" -p MemorySwapMax=infinity -p OOMPolicy=continue -p ManagedOOMMemoryPressure=auto -p ManagedOOMSwap=auto -p CPUWeight=20 -p IOWeight=20 \
 		env IN_SCOPE=1 HOME="$HOME" USER="$USER" PATH="$PATH" LUNCH="${LUNCH:-}" JOBS="${JOBS:-}" REPO="${GITHUB_REPOSITORY:-}" SHA="${GITHUB_SHA:-}" bash "$(realpath "$0")" "$@"
 fi
 # only for the messages below, not passed on to the build
 TOKEN=$(cat /tmp/token 2>/dev/null); rm -f /tmp/token
 TOP=$1; T=$2; shift 2; cd "$TOP" || exit 1
 export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=${CCACHE_DIR:-/b/ccache} CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro CCACHE_NOHASHDIR=1
-export ALLOW_MISSING_DEPENDENCIES=true NINJA_HIGHMEM_NUM_JOBS=1 GOGC=${GOGC:-40} GOMEMLIMIT=${GOMEMLIMIT:-40GiB} BUILD_BROKEN_DISABLE_BAZEL=1 _JAVA_OPTIONS=-Xmx5g LC_ALL=C
+export ALLOW_MISSING_DEPENDENCIES=true NINJA_HIGHMEM_NUM_JOBS=1 GOGC=${GOGC:-60} BUILD_BROKEN_DISABLE_BAZEL=1 _JAVA_OPTIONS=-Xmx5g LC_ALL=C
 ccache -M ${CCACHE_SIZE:-9G} > /dev/null; ccache -z > /dev/null
 # no closed files: what the trees of the devices ask for then has to exist, empty
 if [ ! -d vendor/samsung/gtaxlwifi ]; then mkdir -p vendor/samsung/gtaxlwifi; : > vendor/samsung/gtaxlwifi/gtaxlwifi-vendor.mk; : > vendor/samsung/gtaxlwifi/BoardConfigVendor.mk; fi
@@ -26,7 +27,7 @@ rm -f /tmp/progress; more_swap
 CG=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup | tail -1)
 ( n=0; while sleep 30; do n=$((n + 1)); less_swap; P=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s %.1fG", $2, $1/1048576}')
 	[ $((n % 6)) = 0 ] || { [ $n -gt 60 ] || echo "-- $(date +%T) $(free -m | awk '/Mem/{print "mem "$3} /Swap/{print "swap "$3}' | tr '\n' ' ')largest: $P"; continue; }
-	L="$(date +%T) load $(cut -d' ' -f1 /proc/loadavg), $(free -g | awk '/Mem/{print "mem "$3"/"$2} /Swap/{print "swap "$3}' | tr '\n' ' ')free $(df --output=avail -BG /b | tail -1 | tr -d ' ') $(df --output=avail -BG / | tail -1 | tr -d ' ') $(tail -c 300 /tmp/progress 2>/dev/null | grep -aoE '[0-9]+% [0-9]+/[0-9]+' | tail -1) $P"
+	L="$(date +%T) load $(cut -d' ' -f1 /proc/loadavg), $(free -g | awk '/Mem/{print "mem "$3"/"$2} /Swap/{print "swap "$3}' | tr '\n' ' ')$(awk '/^Zswap:/{a=$2}/^Zswapped:/{b=$2}END{printf "zswap %.1f for %.1fG ", a/1048576, b/1048576}' /proc/meminfo)free $(df --output=avail -BG /b | tail -1 | tr -d ' ') $(df --output=avail -BG / | tail -1 | tr -d ' ') $(tail -c 300 /tmp/progress 2>/dev/null | grep -aoE '[0-9]+% [0-9]+/[0-9]+' | tail -1) $P"
 	echo "== $L"; tell "$L"
 done ) & W=$!
 timeout -s INT "${T}m" bash -c 'source build/envsetup.sh > /dev/null; lunch '"${LUNCH:-lineage_gtaxlwifi-cp2a-userdebug}"' && m -j'"${JOBS:-4}"' "$@"' _ "$@" 2>&1 | tee >(grep --line-buffered -aoE '^\[ *[0-9]+% [0-9]+/[0-9]+' > /tmp/progress) | grep --line-buffered -vE '^\[ *[0-9]+% [0-9]*[1-9]/' ; R=${PIPESTATUS[0]}

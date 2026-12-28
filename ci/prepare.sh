@@ -10,12 +10,12 @@ sudo apt-get -qq install -y bc bison build-essential btrfs-progs ccache curl fle
 sudo ln -sf python3 /usr/bin/python
 SWAP=${SWAP:-32}        # the analysis step takes 12 GB of memory and more than 22 GB of this
 sudo fallocate -l ${SWAP}G /swap; sudo chmod 600 /swap; sudo mkswap -q /swap; sudo swapon -p 10 /swap
-# what goes there is compressed in memory first
-for x in compressor=zstd max_pool_percent=20 enabled=Y; do echo ${x#*=} | sudo tee /sys/module/zswap/parameters/${x%=*} > /dev/null || true; done
+# What goes there is compressed in memory first, and most of it stays there: the analysis step has 40 GB of small objects and visits all of them again and again to find what it can throw away
+for x in compressor=zstd max_pool_percent=60 enabled=Y; do echo ${x#*=} | sudo tee /sys/module/zswap/parameters/${x%=*} > /dev/null || true; done
 FREE=$(($(df --output=avail -BG / | tail -1 | tr -dc 0-9) - 4))
 sudo truncate -s ${FREE}G /b.img; sudo mkfs.btrfs -q -m single -d single /b.img
 sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,nodatasum,discard=async /b.img /b
 sudo chown "$USER" /b
 # the sandbox of the build needs user namespaces
-sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 vm.swappiness=60 vm.max_map_count=1048576 fs.inotify.max_user_watches=1048576
+sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 vm.swappiness=100 vm.page-cluster=0 vm.watermark_scale_factor=100 vm.max_map_count=1048576 fs.inotify.max_user_watches=1048576
 free -g; df -h / /b
