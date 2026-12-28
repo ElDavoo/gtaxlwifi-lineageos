@@ -1,10 +1,19 @@
 # LineageOS for this tablet on GitHub's runners. One run has 6 hours: what it compiled stays in the cache, and the next one goes on from there
 name: build
+run-name: ${{ inputs.variant || 'userdebug' }}, round ${{ inputs.round || '1' }}
 on:
   push:
     branches: [ci]
     paths: ['ci/**', '.github/workflows/build.yml', 'patches/**', 'local_manifests/**']
   workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [userdebug, user]
+        default: userdebug
+      round:
+        description: how many runs this variant has had, counting this one
+        default: '1'
 permissions:
   contents: read
   statuses: write
@@ -12,20 +21,17 @@ concurrency:
   group: build
   cancel-in-progress: false
 jobs:
+  # One variant per run. userdebug: test keys, adb root. user: gets its own keys later, on a computer that is not here.
+  # A run that ends without a result and without a mistake in the sources starts the next one (job "next")
   build:
-    name: ${{ matrix.variant }}
+    name: ${{ inputs.variant || 'userdebug' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
-    # userdebug: test keys, adb root. user: gets its own keys later, on a computer that is not here.
-    # One after the other: the second one finds most of the C++ files of the first one in the cache, and there is only room for one cache
-    strategy:
-      max-parallel: 1
-      fail-fast: false
-      matrix:
-        variant: [user, userdebug]
+    outputs:
+      broken: ${{ steps.parts.outcome == 'failure' && '1' || steps.build.outputs.broken }}
     env:
       MANIFEST: local_manifests/gtaxllte.xml
-      LUNCH: lineage_gtaxllte-cp2a-${{ matrix.variant }}
+      LUNCH: lineage_gtaxllte-cp2a-${{ inputs.variant || 'userdebug' }}
     steps:
       - uses: actions/checkout@v4
       - name: Room, swap, packages
@@ -35,7 +41,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}
           restore-keys: ccache-
       - name: Sources
         run: ci/sync.sh /b/lineage
@@ -55,7 +61,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-1
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-1
       # goes on after a mistake: all of them show at once, and what does compile is in the cache for the next run
       - name: Build, first half
         id: half
@@ -69,20 +75,23 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-2
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-2
       - name: Build
         id: build
         env:
           STATUS_TOKEN: ${{ github.token }}
         run: |
           left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
-          ci/build.sh /b/lineage $left target-files-package otatools
+          r=0; ci/build.sh /b/lineage $left target-files-package otatools || r=$?
+          # 124: the time is over, the next run goes on
+          [ $r = 0 ] || [ $r = 124 ] || echo broken=1 >> "$GITHUB_OUTPUT"
+          exit $r
       - name: Keep the compiler cache (3)
         if: always() && steps.build.outcome != 'skipped'
         uses: actions/cache/save@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}-3
+          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-3
       # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
       - name: Result
         run: |
@@ -92,7 +101,28 @@ jobs:
           ls -la /b/result
       - uses: actions/upload-artifact@v4
         with:
-          name: gtaxllte-${{ matrix.variant }}-target-files
+          name: gtaxllte-${{ inputs.variant || 'userdebug' }}-target-files
           path: /b/result
           compression-level: 0
           retention-days: 5
+
+  next:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VARIANT: ${{ inputs.variant || 'userdebug' }}
+          ROUND: ${{ inputs.round || '1' }}
+          RESULT: ${{ needs.build.result }}
+          BROKEN: ${{ needs.build.outputs.broken }}
+        run: |
+          go() { gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f variant="$1" -f round="$2"; }
+          if [ "$RESULT" = success ]; then
+            [ "$VARIANT" != userdebug ] || go user 1
+          elif [ "$RESULT" = failure ] && [ "$BROKEN" != 1 ] && [ "$ROUND" -lt 6 ]; then
+            go "$VARIANT" $((ROUND + 1))
+          fi

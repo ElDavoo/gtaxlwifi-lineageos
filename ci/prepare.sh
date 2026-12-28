@@ -3,6 +3,7 @@
 # Makes room on a GitHub runner: 122 GB instead of 85, as a compressed volume at /b, and swap for the analysis step of the build
 set -euo pipefail
 sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift /usr/local/.ghcup /usr/local/share/boost /usr/lib/jvm /usr/share/miniconda /opt/microsoft /opt/google /opt/az /usr/local/julia* /usr/local/share/powershell /usr/local/share/chromium
+sudo rm -rf /usr/local/share/vcpkg /home/linuxbrew /usr/lib/google-cloud-sdk /usr/local/aws-cli /usr/local/aws-sam-cli /usr/local/lib/node_modules /usr/local/n /usr/local/go /opt/pipx /usr/share/gradle* /usr/share/kotlinc /usr/lib/mono /usr/lib/dotnet /usr/local/share/*driver* /usr/share/az_* /usr/lib/llvm-* /usr/lib/firefox /var/lib/mysql /var/lib/postgresql
 sudo docker image prune -af > /dev/null 2>&1 || true
 sudo swapoff -a; sudo rm -f /swapfile
 sudo apt-get -qq update
@@ -18,5 +19,10 @@ sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,nodatasum,dis
 sudo chown "$USER" /b
 # the sandbox of the build needs user namespaces
 sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 vm.swappiness=100 vm.page-cluster=0 vm.watermark_scale_factor=100 vm.max_map_count=1048576 fs.inotify.max_user_watches=1048576
+# the runner's own programs must not be swapped out by the build, or GitHub gives the machine up in the middle of the analysis
+U=$(cut -d: -f3 /proc/self/cgroup | tail -1); echo "the runner is in $U"
+for x in system.slice:1536M "${U##*/}":1G; do sudo systemctl set-property --runtime "${x%:*}" MemoryLow="${x#*:}" || true; done
+# what else takes room: for the next time
+sudo du -xsh /usr/local/* /usr/lib/* /usr/share/* /opt/* /home/* /var/lib/* 2> /dev/null | sort -h | tail -12 || true
 free -g; df -h / /b
 sudo touch /b.stamp        # for the time that is left
