@@ -9,7 +9,9 @@ sudo apt-get -qq update
 sudo apt-get -qq install -y bc bison build-essential btrfs-progs ccache curl flex fontconfig git git-lfs gcc-aarch64-linux-gnu libelf-dev libssl-dev libxml2-utils lz4 openjdk-21-jdk-headless python3 python3-mako python3-ply python3-yaml python3-protobuf rsync unzip zip zlib1g-dev zstd > /dev/null
 sudo ln -sf python3 /usr/bin/python
 SWAP=${SWAP:-32}        # the analysis step takes 12 GB of memory and more than 22 GB of this
-sudo fallocate -l ${SWAP}G /swap; sudo chmod 600 /swap; sudo mkswap -q /swap; sudo swapon /swap
+sudo fallocate -l ${SWAP}G /swap; sudo chmod 600 /swap; sudo mkswap -q /swap; sudo swapon -p 10 /swap
+# what goes there is compressed in memory first
+for x in compressor=zstd max_pool_percent=20 enabled=Y; do echo ${x#*=} | sudo tee /sys/module/zswap/parameters/${x%=*} > /dev/null || true; done
 FREE=$(($(df --output=avail -BG / | tail -1 | tr -dc 0-9) - 4))
 sudo truncate -s ${FREE}G /b.img; sudo mkfs.btrfs -q -m single -d single /b.img
 sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,nodatasum,discard=async /b.img /b
