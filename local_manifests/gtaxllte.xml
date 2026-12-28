@@ -13,7 +13,13 @@
   <project path="external/libsamsung-ipc" name="ElDavoo/external_libsamsung-ipc"
            remote="github" revision="gtaxllte" />
   <project path="external/open-exynos-gnss" name="ElDavoo/open-exynos-gnss"
-           remote="github" revision="main" sync-s="true" />
+           remote="github" revision="main" />
+  <!-- Its submodules, with the same revisions: ci/sync.sh syncs single paths, and
+       repo leaves submodules out then -->
+  <project path="external/open-exynos-gnss/third_party/RTKLIB" name="rtklibexplorer/RTKLIB"
+           remote="github" revision="a30fb2f327a8cf2358f255ecd4f0c6b43945067b" upstream="main" clone-depth="1" />
+  <project path="external/open-exynos-gnss/third_party/micro-ecc" name="kmackay/micro-ecc"
+           remote="github" revision="13d27b5c093ff99246b87bad0b4e496afcd5fa41" upstream="master" clone-depth="1" />
   <project path="external/gtaxl-loader" name="alessandro-fontana/android_external_gtaxl-loader"
            remote="github" revision="lineage-24.0" />
 
