@@ -11,7 +11,7 @@ mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi
 repo manifest -o /tmp/manifest.xml > /dev/null 2>&1
 python3 - > /tmp/projects << 'END'
 import re, xml.etree.ElementTree as E
-no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/|device/generic/(goldfish|car|uml)|toolchain/(?!pgo-profiles)|external/chromium-webview/prebuilt/x86|hardware/(qcom-caf|qcom|nxp|broadcom/(?!libbt))/|prebuilts/abi-dumps/|prebuilts/vndk/|prebuilts/clang/kernel/|prebuilts/module_sdk/|tools/netsim')
+no = re.compile(r'prebuilts/(android-emulator|qemu-kernel|remoteexecution-client|.*(darwin|musl|mingw32))|kernel/prebuilts/|device/google/(?!cuttlefish$)|device/generic/(goldfish|car|uml)|toolchain/(?!pgo-profiles)|external/chromium-webview/prebuilt/x86|hardware/(qcom-caf|qcom|nxp|broadcom/(?!libbt))/|prebuilts/abi-dumps/|prebuilts/vndk/|prebuilts/clang/kernel/|prebuilts/module_sdk/|tools/netsim')
 l = [(p.get('path') or p.get('name'), p.get('name'), p.get('groups') or '') for p in E.parse('/tmp/manifest.xml').getroot().iter('project')]
 l = [(a, b) for a, b, g in l if 'notdefault' not in re.split('[, ]+', g) and not no.match(a)]
 for a, b in sorted(l, key=lambda x: (x[0].startswith('prebuilts/'), x[0])): print(a, b)
@@ -46,6 +46,9 @@ for p in /tmp/part.*; do
 	esac
 	sync -f /b; echo "$(date +%T) $(basename "$p") $(head -1 /tmp/paths): $(df --output=avail -BG /b | tail -1) free"
 done
+# only for its signing key: the software keymint and gatekeeper of the mainline devices are signed with it
+find device/google/cuttlefish -mindepth 1 -maxdepth 1 ! -name apex -exec rm -rf {} +; find device/google/cuttlefish/apex -mindepth 1 -maxdepth 1 ! -name keys -exec rm -rf {} +
+[ -f device/google/cuttlefish/apex/keys/Android.bp ] || { echo "FAILED: the keys of device/google/cuttlefish are not there"; exit 1; }
 while read -r dir series; do
 	for f in "$HERE"/patches/"$series"/*.patch; do patch -d "$dir" -p1 -s --no-backup-if-mismatch < "$f" || { echo "FAILED: $f"; exit 1; }; done
 done << 'END'
