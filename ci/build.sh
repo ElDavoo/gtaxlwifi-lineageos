@@ -7,7 +7,7 @@ set -uo pipefail
 if [ -z "${IN_SCOPE:-}" ]; then
 	(umask 077; printf %s "${STATUS_TOKEN:-}" > /tmp/token); unset STATUS_TOKEN
 	exec sudo systemd-run --quiet --scope --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax="${MEM:-14G}" -p MemorySwapMax=infinity -p OOMPolicy=continue -p ManagedOOMMemoryPressure=auto -p ManagedOOMSwap=auto -p CPUWeight=20 -p IOWeight=20 \
-		env IN_SCOPE=1 HOME="$HOME" USER="$USER" PATH="$PATH" LUNCH="${LUNCH:-}" JOBS="${JOBS:-}" REPO="${GITHUB_REPOSITORY:-}" SHA="${GITHUB_SHA:-}" bash "$(realpath "$0")" "$@"
+		env IN_SCOPE=1 HOME="$HOME" USER="$USER" PATH="$PATH" LUNCH="${LUNCH:-}" JOBS="${JOBS:-}" REPO="${GITHUB_REPOSITORY:-}" SHA="${GITHUB_SHA:-}" ${BUILD_NUMBER:+BUILD_NUMBER="$BUILD_NUMBER"} ${BUILD_DATETIME:+BUILD_DATETIME="$BUILD_DATETIME"} CCACHE_SIZE="${CCACHE_SIZE:-}" bash "$(realpath "$0")" "$@"
 fi
 # only for the messages below, not passed on to the build
 TOKEN=$(cat /tmp/token 2>/dev/null); rm -f /tmp/token
@@ -15,6 +15,7 @@ TOP=$1; T=$2; shift 2; cd "$TOP" || exit 1
 export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=${CCACHE_DIR:-/b/ccache} CCACHE_COMPILERCHECK=content CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,file_macro CCACHE_NOHASHDIR=1
 # No debug information: it is most of what out/ takes on the disk, and what ends up on the device is stripped anyway
 export CLANG_DEFAULT_DEBUG_LEVEL=debug_level_0 ART_BUILD_HOST_DEBUG=false USE_DEX2OAT_DEBUG=false
+export BUILD_USERNAME=ci BUILD_HOSTNAME=ci
 export ALLOW_MISSING_DEPENDENCIES=true NINJA_HIGHMEM_NUM_JOBS=1 GOGC=${GOGC:-60} BUILD_BROKEN_DISABLE_BAZEL=1 _JAVA_OPTIONS=-Xmx5g LC_ALL=C
 ccache -M ${CCACHE_SIZE:-9G} > /dev/null; ccache -z > /dev/null
 # no closed files: what the trees of the devices ask for then has to exist, empty

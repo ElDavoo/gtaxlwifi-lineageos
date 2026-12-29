@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# What one run hands to the next, so that it goes on instead of starting over: out/, the compiler cache, the
+# revisions of the sources. Without out/ every run repeated the analysis (80 minutes) and all that ccache
+# does not cover, and the build would never have ended.
+#
+#   state.sh restore TOP STATE   after sync.sh: the times of the sources, then out/ and ccache of the run before
+#   state.sh save TOP STATE out|no-out   into STATE/up, for the artifact of this run. Deletes the sources
+set -euo pipefail; trap 'echo "failed in line $LINENO: $BASH_COMMAND"' ERR; export LC_ALL=C
+MODE=$1 TOP=$2 STATE=$3
+
+case $MODE in
+restore)
+	cd "$TOP"
+	# The sources are downloaded anew by every run, so all of them are newer than what was built. They get one old time.
+	# Only what differs in content from the run before stays new. Such changes can only be in our own projects and in
+	# the files that sync.sh patches
+	{ find device/samsung kernel/mainline/exynos7870-mainline hardware/samsung/shannond external/libsamsung-ipc external/open-exynos-gnss external/gtaxl-loader external/libcamera -type f
+	  cat /tmp/patched; } | sort -u | tr '\n' '\0' | xargs -0 sha256sum > "$STATE/hashes.new"
+	date +%T
+	find . -path ./out -prune -o -path ./.repo -prune -o -print0 | xargs -0 -n 1000 -P 4 touch -h -d @1577836800
+	if [ -f "$STATE/hashes" ]; then
+		comm -13 <(sort "$STATE/hashes") <(sort "$STATE/hashes.new") | cut -c67- > /tmp/changed
+		echo "changed since the run before: $(wc -l < /tmp/changed) files"; head -40 /tmp/changed
+		tr '\n' '\0' < /tmp/changed | xargs -0 -r touch -h
+	fi
+	mv "$STATE/hashes.new" "$STATE/hashes"
+	date +%T
+	# each part is deleted as soon as it is read: the disk does not hold everything twice
+	if compgen -G "$STATE/in/out.tar.zst.*" > /dev/null; then
+		for f in "$STATE"/in/out.tar.zst.*; do cat "$f"; rm "$f"; done | zstd -q -d | tar -xpf -
+		echo "out=1" >> "${GITHUB_OUTPUT:-/dev/null}"
+		echo "$(date +%T) out/ of the run before is back"
+	fi
+	if compgen -G "$STATE/in/ccache.tar.*" > /dev/null; then
+		rm -rf /b/ccache
+		for f in "$STATE"/in/ccache.tar.*; do cat "$f"; rm "$f"; done | tar -C /b -xf -
+		echo "$(date +%T) ccache of the run before is back"
+	fi
+	# without /swap1 (the workflow removes it when out/ comes back) its room is for /b
+	if [ ! -e /swap1 ] && [ -f /b.img ]; then
+		add=$(($(df --output=avail -BG / | tail -1 | tr -dc 0-9) - ($(stat -c %s /b.img) - $(stat -c %b /b.img) * 512) / 1073741824 - 6))
+		[ "$add" -le 0 ] || { sudo truncate -s +${add}G /b.img && sudo losetup -c "$(findmnt -no SOURCE /b)" && sudo btrfs filesystem resize max /b > /dev/null && echo "$add GB more for /b"; }
+	fi
+	df -h / /b
+	;;
+save)
+	UP=$STATE/up; rm -rf "$UP"; mkdir -p "$UP"
+	cp "$STATE/manifest.xml" "$STATE/hashes" "$STATE/stamp" "$UP/"
+	# room on /: the swap and the sources are not needed any more
+	sudo swapoff -a || true; sudo rm -f /swap /swap1 /swap2
+	cd "$TOP"; find . -mindepth 1 -maxdepth 1 ! -name out -exec rm -rf {} +
+	sync -f /b; sudo fstrim /b || true
+	if [ -d /b/ccache ]; then tar -C /b -cf - ccache | split -b 4G - "$UP/ccache.tar."; rm -rf /b/ccache; sync -f /b; sudo fstrim /b || true; fi
+	df -h / /b
+	if [ "$4" = out ] && [ -d out ]; then
+		tar --format=posix --pax-option=delete=atime,delete=ctime -cf - out | zstd -q -T0 -3 | split -b 4G - "$UP/out.tar.zst."
+	fi
+	ls -l "$UP"; df -h /
+	;;
+esac

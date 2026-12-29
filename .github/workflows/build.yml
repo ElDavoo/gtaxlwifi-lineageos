@@ -1,4 +1,4 @@
-# LineageOS for this tablet on GitHub's runners. One run has 6 hours: what it compiled stays in the cache, and the next one goes on from there
+# LineageOS for this tablet on GitHub's runners. One run has 6 hours: out/ and the compiler cache go into an artifact, and the next run goes on from there (ci/state.sh)
 name: build
 run-name: ${{ inputs.variant || 'userdebug' }}, round ${{ inputs.round || '1' }}
 on:
@@ -14,7 +14,11 @@ on:
       round:
         description: how many runs this variant has had, counting this one
         default: '1'
+      from:
+        description: run to go on from (its artifact "state")
+        default: ''
 permissions:
+  actions: read
   contents: read
   statuses: write
 concurrency:
@@ -29,69 +33,70 @@ jobs:
     timeout-minutes: 358
     outputs:
       broken: ${{ steps.parts.outcome == 'failure' && '1' || steps.build.outputs.broken }}
+      saved: ${{ steps.upload.outcome == 'success' && '1' || '' }}
     env:
       MANIFEST: local_manifests/gtaxllte.xml
       LUNCH: lineage_gtaxllte-cp2a-${{ inputs.variant || 'userdebug' }}
+      CCACHE_SIZE: 15G
     steps:
       - uses: actions/checkout@v4
       - name: Room, swap, packages
-        run: ci/prepare.sh
+        run: ci/prepare.sh && sudo mkdir -p /state/in && sudo chown -R "$USER" /state
+      - name: The state of the run before
+        if: inputs.from != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: state
+          path: /state/in
+          run-id: ${{ inputs.from }}
+          github-token: ${{ github.token }}
+      - name: Its stamp, and room for its out/
+        run: |
+          [ ! -f /state/in/manifest.xml ] || cp /state/in/manifest.xml /state/in/hashes /state/in/stamp /state/
+          # one build number and date for all runs, or all that carries them would be built again
+          [ -f /state/stamp ] || { echo "BUILD_DATETIME=$(date +%s)"; echo "BUILD_NUMBER=eng.ci.$(date +%Y%m%d.%H%M%S)"; } > /state/stamp
+          cat /state/stamp >> "$GITHUB_ENV"
+          # the analysis is done already then, and needs less swap than it took to make it
+          if compgen -G "/state/in/out.tar.zst.*" > /dev/null; then sudo swapoff /swap1 && sudo rm -f /swap1; fi
+          ls -l /state/in; df -h /
+      # for the first run of a chain only: later ones have it in the state
       - name: Compiler cache
-        id: cache
+        if: inputs.from == ''
         uses: actions/cache/restore@v4
         with:
           path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}
+          key: ccache-${{ github.run_id }}
           restore-keys: ccache-
       - name: Sources
-        run: ci/sync.sh /b/lineage
+        id: sources
+        run: ci/sync.sh /b/lineage /state
+      - name: Times of the sources, out/ and ccache of the run before
+        id: restore
+        run: ci/state.sh restore /b/lineage /state
       # first what is new in the LTE model: a mistake there shows after minutes and not after hours
       - name: The parts of this device
         id: parts
+        if: steps.restore.outputs.out != '1'
         env:
           STATUS_TOKEN: ${{ github.token }}
         run: ci/build.sh /b/lineage 160 -k0 selinux_policy audio.primary.tinyhal android.hardware.radio-service.gtaxllte gps.default.kepler kgnss-supl android.hardware.gnss-service.gtaxlwifi gtaxllte-gripd T585TelephonyOverlay T585SettingsOverlay T585TimeOverlay bootimage
       - name: Is anything missing for the whole?
-        if: always() && steps.parts.outcome != 'skipped'
+        if: always() && steps.parts.outcome == 'success'
         env:
           STATUS_TOKEN: ${{ github.token }}
         run: ci/missing.sh /b/lineage target-files-package otatools | tee /tmp/missing.txt || true; ci/say.sh missing "$(head -c 135 /tmp/missing.txt | tr '\n' ' ')"
-      - name: Keep the compiler cache (1)
-        if: always() && steps.parts.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-1
-      # goes on after a mistake: all of them show at once, and what does compile is in the cache for the next run
-      - name: Build, first half
-        id: half
-        env:
-          STATUS_TOKEN: ${{ github.token }}
-        run: |
-          left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
-          ci/build.sh /b/lineage $((left / 2)) -k0 target-files-package otatools || [ $? = 124 ]
-      - name: Keep the compiler cache (2)
-        if: always() && steps.half.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-2
+      # goes on after a mistake: all of them show at once
       - name: Build
         id: build
         env:
           STATUS_TOKEN: ${{ github.token }}
         run: |
+          # the last half hour is for saving the state
           left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
-          r=0; ci/build.sh /b/lineage $left target-files-package otatools || r=$?
+          r=0; ci/build.sh /b/lineage $left -k0 target-files-package otatools || r=$?
           # 124: the time is over, the next run goes on
           [ $r = 0 ] || [ $r = 124 ] || echo broken=1 >> "$GITHUB_OUTPUT"
           exit $r
-      - name: Keep the compiler cache (3)
-        if: always() && steps.build.outcome != 'skipped'
-        uses: actions/cache/save@v4
-        with:
-          path: /b/ccache
-          key: ccache-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant || 'userdebug' }}-3
       # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
       - name: Result
         run: |
@@ -105,6 +110,20 @@ jobs:
           path: /b/result
           compression-level: 0
           retention-days: 5
+      # after a result only the compiler cache, for the other variant
+      - name: Pack the state
+        id: pack
+        if: always() && steps.restore.outcome == 'success'
+        run: ci/state.sh save /b/lineage /state ${{ job.status == 'success' && 'no-out' || 'out' }}
+      - name: Keep the state
+        id: upload
+        if: always() && steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: state
+          path: /state/up
+          compression-level: 0
+          retention-days: 2
 
   next:
     needs: build
@@ -117,12 +136,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VARIANT: ${{ inputs.variant || 'userdebug' }}
           ROUND: ${{ inputs.round || '1' }}
+          FROM: ${{ inputs.from }}
           RESULT: ${{ needs.build.result }}
           BROKEN: ${{ needs.build.outputs.broken }}
+          SAVED: ${{ needs.build.outputs.saved }}
         run: |
-          go() { gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f variant="$1" -f round="$2"; }
+          go() { gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f variant="$1" -f round="$2" -f from="$3"; }
+          [ -z "$SAVED" ] || FROM=$GITHUB_RUN_ID
           if [ "$RESULT" = success ]; then
-            [ "$VARIANT" != userdebug ] || go user 1
-          elif [ "$RESULT" = failure ] && [ "$BROKEN" != 1 ] && [ "$ROUND" -lt 6 ]; then
-            go "$VARIANT" $((ROUND + 1))
+            [ "$VARIANT" != userdebug ] || go user 1 "$FROM"
+          elif [ "$RESULT" = failure ] && [ "$BROKEN" != 1 ] && [ "$ROUND" -lt 10 ]; then
+            go "$VARIANT" $((ROUND + 1)) "$FROM"
           fi
