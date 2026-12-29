@@ -87,8 +87,8 @@ jobs:
           # one build number and date for all runs, or all that carries them would be built again
           [ -f /state/stamp ] || { echo "BUILD_DATETIME=$(date +%s)"; echo "BUILD_NUMBER=eng.ci.$(date +%Y%m%d.%H%M%S)"; } > /state/stamp
           cat /state/stamp >> "$GITHUB_ENV"
-          # the analysis is done already then, and needs less swap than it took to make it
-          if compgen -G "/state/in/out.tar.zst.*" > /dev/null; then sudo swapoff /swap1 && sudo rm -f /swap1; fi
+          # the analysis (soong) runs again in every round and needs the swap of /swap1 as much as the first one did;
+          # build.sh gives that room to /b once the compiling begins
           ls -l /state/in; df -h /
       # for the first run of a chain only: later ones have it in the state
       - name: Compiler cache
