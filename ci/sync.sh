@@ -8,6 +8,17 @@ curl -sf https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo; ch
 git config --global user.name ci; git config --global user.email ci@example.org; git config --global color.ui false; git lfs install > /dev/null
 repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth=1 --git-lfs 2>&1 | tail -15
 if [ -f "$STATE/manifest.xml" ]; then
+	# states written before 29 December 2026 name the default branch for projects whose remote has its own (AOSP's tags)
+	python3 -I - "$STATE/manifest.xml" << 'END'
+import sys, xml.etree.ElementTree as E
+tree = E.parse(sys.argv[1]); root = tree.getroot()
+own = {r.get('name'): r.get('revision') for r in root.iter('remote') if r.get('revision')}
+default = root.find('default').get('revision')
+for p in root.iter('project'):
+    if p.get('remote') in own and p.get('upstream') == default:
+        p.set('upstream', own[p.get('remote')])
+tree.write(sys.argv[1], encoding='UTF-8', xml_declaration=True)
+END
 	cp "$STATE/manifest.xml" .repo/manifests/pinned.xml; repo init -q -m pinned.xml --depth=1 --git-lfs 2>&1 | tail -15
 else
 	mkdir -p .repo/local_manifests; cp "$HERE"/${MANIFEST:-local_manifests/gtaxlwifi.xml} .repo/local_manifests/
@@ -81,11 +92,12 @@ if [ ! -f "$STATE/manifest.xml" ]; then
 import sys, xml.etree.ElementTree as E
 tree = E.parse(sys.argv[1]); revs = dict(l.split() for l in open(sys.argv[2]) if len(l.split()) == 2)
 default = tree.getroot().find('default')
+own = {r.get('name'): r.get('revision') for r in tree.getroot().iter('remote')}
 for p in tree.getroot().iter('project'):
     path, name = p.get('path') or p.get('name'), p.get('name')
     if path not in revs or name.startswith(('ElDavoo/', 'alessandro-fontana/')):
         continue
-    branch = p.get('upstream') or p.get('revision') or (default.get('revision') if default is not None else None)
+    branch = p.get('upstream') or p.get('revision') or own.get(p.get('remote')) or (default.get('revision') if default is not None else None)
     if branch and len(branch) != 40:
         p.set('upstream', branch)
     p.set('revision', revs[path])
