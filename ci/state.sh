@@ -20,9 +20,13 @@ restore)
 	date +%T
 	find . -path ./out -prune -o -path ./.repo -prune -o -print0 | xargs -0 -n 1000 -P 4 touch -h -d @1577836800
 	if [ -f "$STATE/hashes" ]; then
-		comm -13 <(sort "$STATE/hashes") <(sort "$STATE/hashes.new") | cut -c67- > /tmp/changed
+		# new, changed or gone. The directory too: that is how the build notices a file that came or went
+		comm -3 <(sort "$STATE/hashes") <(sort "$STATE/hashes.new") | sed 's/^\t//' | cut -c67- | sort -u > /tmp/changed
 		echo "changed since the run before: $(wc -l < /tmp/changed) files"; head -40 /tmp/changed
-		tr '\n' '\0' < /tmp/changed | xargs -0 -r touch -h
+		while IFS= read -r f; do
+			d=$(dirname "$f"); while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+			touch -h "$d"; [ ! -f "$f" ] || touch -h "$f"
+		done < /tmp/changed
 	fi
 	mv "$STATE/hashes.new" "$STATE/hashes"
 	date +%T
@@ -54,7 +58,9 @@ save)
 	if [ -d /b/ccache ]; then tar -C /b -cf - ccache | split -b 4G - "$UP/ccache.tar."; rm -rf /b/ccache; sync -f /b; sudo fstrim /b || true; fi
 	df -h / /b
 	if [ "$4" = out ] && [ -d out ]; then
-		tar --format=posix --pax-option=delete=atime,delete=ctime -cf - out | zstd -q -T0 -3 | split -b 4G - "$UP/out.tar.zst."
+		# each file is deleted once it is in the archive: late in the build the disk does not hold both
+		# 1 is only "a file changed while it was read", and nothing changes them any more but the deleting
+		{ tar --format=posix --pax-option=delete=atime,delete=ctime --remove-files -cf - out || [ $? = 1 ]; } | zstd -q -T0 -3 | split -b 4G - "$UP/out.tar.zst."
 	fi
 	ls -l "$UP"; df -h /
 	;;
