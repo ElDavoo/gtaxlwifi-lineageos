@@ -1,6 +1,6 @@
 # LineageOS for this tablet on GitHub's runners. One run has 6 hours: out/ and the compiler cache go into an artifact, and the next run goes on from there (ci/state.sh)
 name: build
-run-name: ${{ inputs.variant || 'userdebug' }}, round ${{ inputs.round || '1' }}
+run-name: ${{ inputs.publish && format('publish {0}', inputs.variant) || format('{0}, round {1}', inputs.variant || 'userdebug', inputs.round || '1') }}
 on:
   push:
     branches: [ci]
@@ -17,17 +17,48 @@ on:
       from:
         description: run to go on from (its artifact "state")
         default: ''
+      publish:
+        description: run whose finished build of this variant is only to be signed and published
+        default: ''
 permissions:
   actions: read
   contents: read
   statuses: write
 concurrency:
-  group: build
+  group: ${{ inputs.publish && 'publish' || 'build' }}
   cancel-in-progress: false
 jobs:
-  # One variant per run. userdebug: test keys, adb root. user: gets its own keys later, on a computer that is not here.
-  # A run that ends without a result and without a mistake in the sources starts the next one (job "next")
+  # The Wi-Fi and Bluetooth files of /vendor, which the device tree does not have (its tools/radio-firmware.sh).
+  # A job of its own: the compiler for the Wi-Fi chip needs room that the build does not have
+  radio:
+    if: ${{ !inputs.publish }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ElDavoo/android_device_samsung_gtaxllte
+          ref: lineage-24.0
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: firmware/radio
+          key: radio-${{ hashFiles('tools/radio-firmware.sh') }}
+      - uses: cachix/install-nix-action@v31
+        if: steps.cache.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: tools/radio-firmware.sh
+      - run: (cd firmware/radio && find . -type f | sort | xargs sha1sum)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radio-firmware
+          path: firmware/radio
+          retention-days: 2
+
+  # One variant per run. userdebug: test keys, adb root. user: the maintainer's keys (secret ROM_KEYS).
+  # A run that ends without a result and without a mistake in the sources starts the next one (job "next"),
+  # one that ends with a result publishes it (job "release")
   build:
+    needs: radio
     name: ${{ inputs.variant || 'userdebug' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
@@ -70,6 +101,10 @@ jobs:
       - name: Sources
         id: sources
         run: ci/sync.sh /b/lineage /state
+      - uses: actions/download-artifact@v4
+        with:
+          name: radio-firmware
+          path: /b/lineage/device/samsung/gtaxllte/firmware/radio
       - name: Times of the sources, out/ and ccache of the run before
         id: restore
         run: ci/state.sh restore /b/lineage /state
@@ -94,10 +129,12 @@ jobs:
           # the last half hour is for saving the state
           left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
           r=0; ci/build.sh /b/lineage $left -k0 target-files-package otatools || r=$?
+          # the grip sensors depend on this: a kernel without it would build and do nothing
+          [ $r != 0 ] || grep -q '^CONFIG_SX9500=y' /b/lineage/out/target/product/gtaxllte/obj/KERNEL_OBJ/.config || { echo "FAILED: the kernel has no CONFIG_SX9500"; r=1; }
           # 124: the time is over, the next run goes on
           [ $r = 0 ] || [ $r = 124 ] || echo broken=1 >> "$GITHUB_OUTPUT"
           exit $r
-      # signed with test keys and without the files that belong to others (Wi-Fi calibration, Bluetooth): the release is put together elsewhere
+      # signed with test keys: the job "release" signs and packs it
       - name: Result
         run: |
           mkdir -p /b/result; cd /b/lineage/out
@@ -125,9 +162,68 @@ jobs:
           compression-level: 0
           retention-days: 2
 
+  # signs the build and publishes it. Again, or with a changed workflow: a run with "publish"
+  release:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.publish) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VARIANT: ${{ inputs.variant || 'userdebug' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ElDavoo/android_device_samsung_gtaxllte
+          ref: lineage-24.0
+          path: device
+      - name: Room and Java
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
+          sudo apt-get -qq update && sudo apt-get -qq install -y openjdk-21-jdk-headless > /dev/null
+          echo /usr/lib/jvm/java-21-openjdk-amd64/bin >> "$GITHUB_PATH"
+          df -h /
+      - uses: actions/download-artifact@v4
+        with:
+          name: gtaxllte-${{ inputs.variant || 'userdebug' }}-target-files
+          path: tf
+          run-id: ${{ inputs.publish || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Sign and pack
+        env:
+          ROM_KEYS: ${{ secrets.ROM_KEYS }}
+        run: |
+          if [ "$VARIANT" = user ]; then
+            [ -n "$ROM_KEYS" ] || { echo "no secret ROM_KEYS"; exit 1; }
+            (umask 077; mkdir "$RUNNER_TEMP/keys"; printf %s "$ROM_KEYS" | base64 -d | tar -xz -C "$RUNNER_TEMP/keys")
+            K=$RUNNER_TEMP/keys
+            [ -s "$K/releasekey.pk8" ] || { echo "ROM_KEYS has no releasekey"; exit 1; }
+          else
+            K="test"
+          fi
+          r=0; device/tools/release.sh tf/target_files.zip tf/otatools.zip "$K" "$PWD/out" || r=$?
+          rm -rf "$RUNNER_TEMP/keys"
+          exit $r
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$VARIANT" = user ]; then
+            export KEYS="**Keys:** signed with the maintainer's own keys. Later \`user\` builds from here install over this one without erasing."
+          else
+            export KEYS="**Keys:** a \`userdebug\` build signed with Android's public test keys. \`adb root\` works, and whoever has those keys can replace any part of the system: for testing only."
+          fi
+          python3 -I -c 'import os; s = open("release/notes.md").read(); open("notes.md", "w").write(s.replace("@VARIANT@", os.environ["VARIANT"]).replace("@KEYS@", os.environ["KEYS"]))'
+          tag=gtaxllte-lineage-24.0-$(date -u +%Y%m%d)-$VARIANT-$GITHUB_RUN_ID
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "LineageOS 24 for the SM-T585, $VARIANT, $(date -u '+%-d %B %Y')" --notes-file notes.md \
+            out/gtaxllte-install.zip out/gtaxllte-boot.img out/gtaxllte-recovery.img out/SHA256SUMS
+
   next:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.publish }}
     runs-on: ubuntu-24.04
     permissions:
       actions: write
