@@ -15,7 +15,8 @@ for x in "swap 12" "swap1 20"; do set -- $x; sudo fallocate -l $2G /$1; sudo chm
 for x in compressor=zstd max_pool_percent=60 enabled=Y; do echo ${x#*=} | sudo tee /sys/module/zswap/parameters/${x%=*} > /dev/null || true; done
 FREE=$(($(df --output=avail -BG / | tail -1 | tr -dc 0-9) - 4))
 sudo truncate -s ${FREE}G /b.img; sudo mkfs.btrfs -q -m single -d single /b.img
-sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,nodatasum,discard=async /b.img /b
+# no nodatasum: btrfs does not compress files without checksums
+sudo mkdir -p /b; sudo mount -o loop,compress-force=zstd:3,noatime,discard=async /b.img /b
 sudo chown "$USER" /b
 # Some runners have a second disk at /mnt: its room joins /b
 if mountpoint -q /mnt; then
