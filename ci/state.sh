@@ -60,7 +60,9 @@ save)
 	if [ "$4" = out ] && [ -d out ]; then
 		# each file is deleted once it is in the archive: late in the build the disk does not hold both
 		# 1 is only "a file changed while it was read", and nothing changes them any more but the deleting
-		{ tar --format=posix --pax-option=delete=atime,delete=ctime --remove-files -cf - out || [ $? = 1 ]; } | zstd -q -T0 -3 | split -b 4G - "$UP/out.tar.zst."
+		# tar ends with 2 for two harmless things: a socket of the build (left out here) and a directory that is still written to while it is emptied
+		{ tar --format=posix --pax-option=delete=atime,delete=ctime --remove-files --exclude=out/.path_interposer_log -cf - out 2> "$UP/tar.log" || [ $? = 1 ] || ! grep -qvE 'Cannot rmdir: Directory not empty|Exiting with failure status' "$UP/tar.log"; } | zstd -q -T0 -3 | split -b 4G - "$UP/out.tar.zst."
+		cat "$UP/tar.log" 2>/dev/null; rm -f "$UP/tar.log"
 	fi
 	ls -l "$UP"; df -h /
 	;;
