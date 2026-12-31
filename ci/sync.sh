@@ -84,6 +84,21 @@ END
 grep -q '"-C debuginfo=2",' build/soong/rust/config/global.go || { echo "FAILED: the debug information of Rust is set elsewhere now"; exit 1; }
 sed -i 's/"-C debuginfo=2",/"-C debuginfo=0",/' build/soong/rust/config/global.go
 echo build/soong/rust/config/global.go >> /tmp/patched
+# The build writes build-manifest.xml with `repo manifest -r`, which needs the git data deleted above. The same manifest, with the
+# revisions noted above, takes its place. The rule has no prerequisites: make runs it only while the file is missing
+python3 -I - /tmp/manifest.xml /tmp/revs /tmp/build-manifest.xml << 'END'
+import sys, xml.etree.ElementTree as E
+tree = E.parse(sys.argv[1]); revs = dict(l.split() for l in open(sys.argv[2]) if len(l.split()) == 2)
+for p in tree.getroot().iter('project'):
+    path = p.get('path') or p.get('name')
+    if path in revs:
+        p.set('revision', revs[path])
+tree.write(sys.argv[3], encoding='UTF-8', xml_declaration=True)
+END
+rule=vendor/lineage/build/tasks/build-manifest_xml.mk
+grep -qF 'manifest -o - -r |' "$rule" || { echo "FAILED: the build-manifest rule changed"; exit 1; }
+sed -i 's#REPO_TRACE=0 python3 \.repo/repo/repo manifest -o - -r#cat /tmp/build-manifest.xml#' "$rule"
+grep -qF 'cat /tmp/build-manifest.xml |' "$rule" || { echo "FAILED: the build-manifest rule was not changed"; exit 1; }
 # what build.sh would make at the start of the build: here, to get the old time with all the rest
 if [ ! -d vendor/samsung/gtaxlwifi ]; then mkdir -p vendor/samsung/gtaxlwifi; : > vendor/samsung/gtaxlwifi/gtaxlwifi-vendor.mk; : > vendor/samsung/gtaxlwifi/BoardConfigVendor.mk; fi
 # The revisions, for the run that goes on from this one. Our own projects stay at their branches: a fix gets in

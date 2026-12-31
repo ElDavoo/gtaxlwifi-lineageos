@@ -36,6 +36,8 @@ restore)
 		echo "out=1" >> "${GITHUB_OUTPUT:-/dev/null}"
 		echo "$(date +%T) out/ of the run before is back"
 	fi
+	# the sepolicy files generated from the device tree are made again: round 12 reused an old file_contexts.device.tmp that still named a removed type
+	rm -rf out/soong/.intermediates/system/sepolicy/file_contexts.device*
 	if compgen -G "$STATE/in/ccache.tar.*" > /dev/null; then
 		rm -rf /b/ccache
 		for f in "$STATE"/in/ccache.tar.*; do cat "$f"; rm "$f"; done | tar -C /b -xf -
