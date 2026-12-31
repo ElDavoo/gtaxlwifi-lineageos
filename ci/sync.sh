@@ -9,14 +9,19 @@ git config --global user.name ci; git config --global user.email ci@example.org;
 repo init -q -u https://github.com/LineageOS/android.git -b lineage-24.0 --depth=1 --git-lfs 2>&1 | tail -15
 if [ -f "$STATE/manifest.xml" ]; then
 	# states written before 29 December 2026 name the default branch for projects whose remote has its own (AOSP's tags)
-	python3 -I - "$STATE/manifest.xml" << 'END'
+	# and pin our own projects to the commits of that run: they follow their branches of this device's manifest again, as a new run does
+	python3 -I - "$STATE/manifest.xml" "$HERE/${MANIFEST:-local_manifests/gtaxlwifi.xml}" << 'END'
 import sys, xml.etree.ElementTree as E
 tree = E.parse(sys.argv[1]); root = tree.getroot()
 own = {r.get('name'): r.get('revision') for r in root.iter('remote') if r.get('revision')}
 default = root.find('default').get('revision')
+branch = {p.get('path') or p.get('name'): p.get('revision') for p in E.parse(sys.argv[2]).getroot().iter('project') if p.get('revision')}
 for p in root.iter('project'):
     if p.get('remote') in own and p.get('upstream') == default:
         p.set('upstream', own[p.get('remote')])
+    path = p.get('path') or p.get('name')
+    if (p.get('name') or '').startswith(('ElDavoo/', 'alessandro-fontana/')) and path in branch:
+        p.set('revision', branch[path])
 tree.write(sys.argv[1], encoding='UTF-8', xml_declaration=True)
 END
 	cp "$STATE/manifest.xml" .repo/manifests/pinned.xml; repo init -q -m pinned.xml --depth=1 --git-lfs 2>&1 | tail -15
