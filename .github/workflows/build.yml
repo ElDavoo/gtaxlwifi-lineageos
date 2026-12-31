@@ -119,7 +119,7 @@ jobs:
         if: always() && steps.parts.outcome == 'success'
         env:
           STATUS_TOKEN: ${{ github.token }}
-        run: ci/missing.sh /b/lineage target-files-package otatools | tee /tmp/missing.txt || true; ci/say.sh missing "$(head -c 135 /tmp/missing.txt | tr '\n' ' ')"
+        run: ci/missing.sh /b/lineage target-files-package otatools-package | tee /tmp/missing.txt || true; ci/say.sh missing "$(head -c 135 /tmp/missing.txt | tr '\n' ' ')"
       # goes on after a mistake: all of them show at once
       - name: Build
         id: build
@@ -128,7 +128,7 @@ jobs:
         run: |
           # the last half hour is for saving the state
           left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
-          r=0; ci/build.sh /b/lineage $left -k0 target-files-package otatools || r=$?
+          r=0; ci/build.sh /b/lineage $left -k0 target-files-package otatools-package || r=$?
           # the grip sensors depend on this: a kernel without it would build and do nothing
           [ $r != 0 ] || grep -q '^CONFIG_SX9500=y' /b/lineage/out/target/product/gtaxllte/obj/KERNEL_OBJ/.config || { echo "FAILED: the kernel has no CONFIG_SX9500"; r=1; }
           # 124: the time is over, the next run goes on
@@ -139,7 +139,9 @@ jobs:
         run: |
           mkdir -p /b/result; cd /b/lineage/out
           mv $(find target/product/gtaxllte/obj/PACKAGING/target_files_intermediates -maxdepth 1 -name '*target_files*.zip' | head -1) /b/result/target_files.zip
-          mv $(find . -maxdepth 6 -name 'otatools.zip' | head -1) /b/result/ || true
+          # the package is a Soong module: its output is deep in out/soong/, and the release needs it
+          o=$(find . -name 'otatools.zip' -print -quit); [ -n "$o" ] || { echo "FAILED: no otatools.zip in out/"; exit 1; }
+          mv "$o" /b/result/
           ls -la /b/result
       - uses: actions/upload-artifact@v4
         with:
