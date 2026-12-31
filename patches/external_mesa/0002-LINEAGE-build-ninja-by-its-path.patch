@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ElDavoo <github@davidepalma.it>
+Subject: [PATCH] LINEAGE: build: run ninja by its path
+
+The Mesa build starts ninja by name, and the build refuses a PATH tool that
+is not on its list ("Disallowed PATH tool ninja"). The prebuilt ninja of the
+build is started by its path instead.
+
+Assisted-by: LLM
+---
+ android/mesa3d_cross.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/android/mesa3d_cross.mk
++++ b/android/mesa3d_cross.mk
+@@ -101,7 +101,7 @@
+ 	-Dandroid-libbacktrace=disabled                                              \
+ 	$(BOARD_MESA3D_MESON_ARGS)                                                   \
+ 
+-MESON_BUILD := PATH=$(AOSP_ABSOLUTE_PATH)/prebuilts/mesa-build-dep/bin:/usr/bin:/bin:/sbin:$$PATH ninja -C $(MESON_OUT_DIR)/build
++MESON_BUILD := PATH=$(AOSP_ABSOLUTE_PATH)/prebuilts/mesa-build-dep/bin:/usr/bin:/bin:/sbin:$$PATH $(AOSP_ABSOLUTE_PATH)/prebuilts/build-tools/linux-x86/bin/ninja -C $(MESON_OUT_DIR)/build
+ 
+ $(MESON_GEN_FILES_TARGET): MESON_CPU_FAMILY := $(subst arm64,aarch64,$(TARGET_$(M_TARGET_PREFIX)ARCH))
+ 
