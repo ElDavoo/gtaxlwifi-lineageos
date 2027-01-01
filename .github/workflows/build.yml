@@ -208,6 +208,14 @@ jobs:
           r=0; device/tools/release.sh tf/target_files.zip tf/otatools.zip "$K" "$PWD/out" || r=$?
           rm -rf "$RUNNER_TEMP/keys"
           exit $r
+      # the logs of the pack say why it failed: they are kept when it does
+      - name: Logs of a failed pack
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-logs-${{ inputs.variant || 'userdebug' }}
+          path: out/*.log
+          retention-days: 5
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
