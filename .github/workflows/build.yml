@@ -25,7 +25,8 @@ permissions:
   contents: read
   statuses: write
 concurrency:
-  group: ${{ inputs.publish && 'publish' || 'build' }}
+  # one build of each variant at a time: the two have nothing in common and run side by side
+  group: ${{ inputs.publish && 'publish' || format('build-{0}', inputs.variant || 'userdebug') }}
   cancel-in-progress: false
 jobs:
   # The Wi-Fi and Bluetooth files of /vendor, which the device tree does not have (its tools/radio-firmware.sh).
