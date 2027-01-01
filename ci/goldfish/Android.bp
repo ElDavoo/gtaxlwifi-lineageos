@@ -1,0 +1,11 @@
+// device/generic/goldfish is left out of the sources (ci/sync.sh); the build of the otatools package needs this one host tool of it,
+// from the same file (mk_combined_img.py, Apache-2.0, The Android Open Source Project)
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+python_binary_host {
+    name: "mk_combined_img",
+    srcs: ["mk_combined_img.py"],
+    main: "mk_combined_img.py",
+}

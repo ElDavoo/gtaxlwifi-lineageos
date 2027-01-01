@@ -106,6 +106,8 @@ sed -i 's#REPO_TRACE=0 python3 \.repo/repo/repo manifest -o - -r#cat /tmp/build-
 grep -qF 'cat /tmp/build-manifest.xml |' "$rule" || { echo "FAILED: the build-manifest rule was not changed"; exit 1; }
 # a source that still names the type removed on 29 December would explain the sepolicy failure of rounds 12 to 14: this only reports it
 grep -rl gtaxllte_i2c_device device vendor hardware external 2>/dev/null | sed 's/^/source still names gtaxllte_i2c_device: /' || true
+# the otatools package needs one host tool of device/generic/goldfish, which is left out above: its module alone, from ci/goldfish
+if [ ! -e device/generic/goldfish ]; then mkdir -p device/generic/goldfish; cp "$HERE"/ci/goldfish/Android.bp "$HERE"/ci/goldfish/mk_combined_img.py device/generic/goldfish/; fi
 # what build.sh would make at the start of the build: here, to get the old time with all the rest
 if [ ! -d vendor/samsung/gtaxlwifi ]; then mkdir -p vendor/samsung/gtaxlwifi; : > vendor/samsung/gtaxlwifi/gtaxlwifi-vendor.mk; : > vendor/samsung/gtaxlwifi/BoardConfigVendor.mk; fi
 # The revisions, for the run that goes on from this one. Our own projects stay at their branches: a fix gets in
