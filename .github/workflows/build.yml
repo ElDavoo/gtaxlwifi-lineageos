@@ -127,8 +127,14 @@ jobs:
           STATUS_TOKEN: ${{ github.token }}
         run: |
           # the last half hour is for saving the state
-          left=$((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60))
-          r=0; ci/build.sh /b/lineage $left -k0 target-files-package otatools-package || r=$?
+          left() { echo $((325 - ($(date +%s) - $(stat -c %Y /b.stamp)) / 60)); }
+          build() { ci/build.sh /b/lineage "$(left)" -k0 target-files-package otatools-package; }
+          r=0; build || r=$?
+          # the big Java steps (r8, kotlinc) can take all the memory when they run side by side: what failed is built
+          # again, one step at a time. With no time left for that, the next run does it (never 0 minutes: no limit)
+          if [ $r != 0 ] && [ $r != 124 ]; then
+            if [ "$(left)" -gt 10 ]; then r=0; JOBS=1 build || r=$?; else r=124; fi
+          fi
           # the grip sensors depend on this: a kernel without it would build and do nothing
           [ $r != 0 ] || grep -q '^CONFIG_SX9500=y' /b/lineage/out/target/product/gtaxllte/obj/KERNEL_OBJ/.config || { echo "FAILED: the kernel has no CONFIG_SX9500"; r=1; }
           # 124: the time is over, the next run goes on
