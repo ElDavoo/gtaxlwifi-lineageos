@@ -1,0 +1,114 @@
+From 1adde8676acf9c79c3a920c3da2c51e3034ec7c6 Mon Sep 17 00:00:00 2001
+From: "Davide Palma (ElDavoo)" <github@davidepalma.it>
+Date: Fri, 1 Jan 2027 23:30:32 +0100
+Subject: [PATCH] dri: lock the context GBM maps and unmaps buffers with
+
+gbm_bo_map and gbm_bo_unmap of all threads use one DRI context without a
+lock. Android's gralloc allocator (minigbm, gbm_mesa) maps each new buffer
+from its binder threads, and crashes in panfrost_bo_create when two of them
+do it at once.
+
+Assisted-by: LLM
+---
+ src/gallium/frontends/dri/dri2.c         | 4 ++++
+ src/gallium/frontends/dri/dri_context.c  | 1 +
+ src/gallium/frontends/dri/dri_context.h  | 4 ++++
+ src/gallium/frontends/dri/dri_drawable.c | 9 +++++++++
+ 4 files changed, 18 insertions(+)
+
+diff --git a/src/gallium/frontends/dri/dri2.c b/src/gallium/frontends/dri/dri2.c
+index 292757a2..affc4e47 100644
+--- a/src/gallium/frontends/dri/dri2.c
++++ b/src/gallium/frontends/dri/dri2.c
+@@ -1613,6 +1613,7 @@ dri2_map_image(struct dri_context *ctx, struct dri_image *image,
+    /* Wait for glthread to finish because we can't use pipe_context from
+     * multiple threads.
+     */
++   simple_mtx_lock(&ctx->map_lock);
+    _mesa_glthread_finish(ctx->st->ctx);
+ 
+    dri_image_fence_sync(ctx, image);
+@@ -1632,6 +1633,7 @@ dri2_map_image(struct dri_context *ctx, struct dri_image *image,
+       *data = trans;
+       *stride = trans->stride;
+    }
++   simple_mtx_unlock(&ctx->map_lock);
+ 
+    return map;
+ }
+@@ -1644,9 +1646,11 @@ dri2_unmap_image(struct dri_context *ctx, struct dri_image *image, void *data)
+    /* Wait for glthread to finish because we can't use pipe_context from
+     * multiple threads.
+     */
++   simple_mtx_lock(&ctx->map_lock);
+    _mesa_glthread_finish(ctx->st->ctx);
+ 
+    pipe_texture_unmap(pipe, (struct pipe_transfer *)data);
++   simple_mtx_unlock(&ctx->map_lock);
+ }
+ 
+ int
+diff --git a/src/gallium/frontends/dri/dri_context.c b/src/gallium/frontends/dri/dri_context.c
+index cfeb490e..d0114c51 100644
+--- a/src/gallium/frontends/dri/dri_context.c
++++ b/src/gallium/frontends/dri/dri_context.c
+@@ -162,6 +162,7 @@ dri_create_context(struct dri_screen *screen,
+       goto fail;
+    }
+ 
++   simple_mtx_init(&ctx->map_lock, mtx_plain);
+    ctx->screen = screen;
+    ctx->loaderPrivate = loaderPrivate;
+ 
+diff --git a/src/gallium/frontends/dri/dri_context.h b/src/gallium/frontends/dri/dri_context.h
+index dd3ab8fb..9587479a 100644
+--- a/src/gallium/frontends/dri/dri_context.h
++++ b/src/gallium/frontends/dri/dri_context.h
+@@ -32,6 +32,7 @@
+ #ifndef DRI_CONTEXT_H
+ #define DRI_CONTEXT_H
+ 
++#include "util/simple_mtx.h"
+ #include "dri_util.h"
+ #include "util/compiler.h"
+ #include "hud/hud_context.h"
+@@ -76,6 +77,9 @@ struct dri_context
+    /* gallium */
+    struct st_context *st;
+    struct hud_context *hud;
++
++   /* GBM maps and unmaps buffers of all threads with one context */
++   simple_mtx_t map_lock;
+ };
+ 
+ /***********************************************************************
+diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dri/dri_drawable.c
+index cb027a25..73775a8e 100644
+--- a/src/gallium/frontends/dri/dri_drawable.c
++++ b/src/gallium/frontends/dri/dri_drawable.c
+@@ -470,6 +470,12 @@ dri_flush(struct dri_context *ctx,
+       return;
+    }
+ 
++   /* Without a drawable it is GBM after an unmap: see dri_context::map_lock.
++    * With one it can be recursive, and the context has only one thread.
++    */
++   if (!drawable)
++      simple_mtx_lock(&ctx->map_lock);
++
+    st = ctx->st;
+    _mesa_glthread_finish(st->ctx);
+ 
+@@ -550,6 +556,9 @@ dri_flush(struct dri_context *ctx,
+    }
+ 
+    st_context_invalidate_state(st, ST_INVALIDATE_FB_STATE);
++
++   if (!drawable)
++      simple_mtx_unlock(&ctx->map_lock);
+ }
+ 
+ /**
+-- 
+2.56.1
+

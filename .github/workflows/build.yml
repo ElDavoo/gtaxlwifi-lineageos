@@ -255,8 +255,10 @@ jobs:
         run: |
           go() { gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f variant="$1" -f round="$2" -f from="$3"; }
           [ -z "$SAVED" ] || FROM=$GITHUB_RUN_ID
+          # a user build that is already going makes the new sources its own in its next round: no second one
+          busy() { gh run list -R "$GITHUB_REPOSITORY" -w build.yml -L 10 --json status,displayTitle -q '.[]|select(.status!="completed" and (.displayTitle|startswith("user,")))|.status' | grep -q .; }
           if [ "$RESULT" = success ]; then
-            [ "$VARIANT" != userdebug ] || go user 1 "$FROM"
+            [ "$VARIANT" != userdebug ] || busy || go user 1 "$FROM"
           elif [ "$RESULT" = failure ] && [ "$BROKEN" != 1 ] && [ "$ROUND" -lt 10 ]; then
             go "$VARIANT" $((ROUND + 1)) "$FROM"
           fi
